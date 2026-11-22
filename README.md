@@ -70,73 +70,13 @@ The default **Rowing Plans** page is available at `/`. **On the Water** at `/otw
 
 ## On-the-Water rowing
 
-Open **On the Water** from the main navigation or directly at `/otw.html`. It is a second Vite entry and is included in the PWA precache for direct offline launch. GPS and screen-wake features require a secure context (HTTPS, or localhost) and location permission.
+Open **On the Water** from the main navigation or directly at `/otw.html`. It is a second Vite entry and is included in the PWA precache for direct offline launch. Real GPS and screen-wake features require a secure context (HTTPS, or localhost); real GPS also requires location permission.
 
-### Simulate GPS locally
+### Simulate GPS
 
-You can test the OTW display in Chrome or Edge without moving outdoors:
+Use the built-in simulator to test the OTW display without moving outdoors or using the browser console:
 
-1. Run the app locally and open `http://localhost:5173/otw.html`.
-2. Open DevTools → **Console** and run this before pressing **Start**. Before pasting, set `multiplier` to 2 or 3 to simulate movement at 6 or 9 m/s instead of 3 m/s. This changes movement speed, not the workout timer. The app rejects GPS speeds above 12 m/s.
-
-   ```js
-   (() => {
-     const multiplier = 1 // Set to 2 or 3 for faster simulated movement.
-     const speedMps = 3 * multiplier
-     const originalDescriptor = Object.getOwnPropertyDescriptor(navigator, 'geolocation')
-     const timers = new Map()
-     let nextId = 1
-
-     Object.defineProperty(navigator, 'geolocation', {
-       configurable: true,
-       value: {
-         watchPosition(success) {
-           const id = nextId++
-           const startedAt = Date.now()
-           const update = () => {
-             const seconds = (Date.now() - startedAt) / 1000
-             success({
-               coords: {
-                 latitude: 51.5074 + (speedMps * seconds) / 111320,
-                 longitude: -0.1278,
-                 accuracy: 5,
-                 speed: speedMps,
-                 heading: 0,
-                 altitude: null,
-                 altitudeAccuracy: null,
-               },
-               timestamp: Date.now(),
-             })
-           }
-           update()
-           timers.set(id, setInterval(update, 1000))
-           return id
-         },
-         clearWatch(id) {
-           clearInterval(timers.get(id))
-           timers.delete(id)
-         },
-       },
-     })
-
-     window.stopOtwGpsSimulation = () => {
-       for (const timer of timers.values()) clearInterval(timer)
-       if (originalDescriptor) {
-         Object.defineProperty(navigator, 'geolocation', originalDescriptor)
-       } else {
-         delete navigator.geolocation
-       }
-       delete window.stopOtwGpsSimulation
-     }
-
-     console.log(`OTW GPS simulation active: moving north at about ${speedMps} m/s.`)
-   })()
-   ```
-
-3. Press **Start**; the simulation updates location once per second. Tap **Stroke Rate** twice, about two seconds apart, to see a rate.
-4. To test distance-based workout intervals, choose a workout using the **Intervals** button before starting. Time-based intervals advance without GPS.
-
-Press **Pause** and **Finish** before running `stopOtwGpsSimulation()` in the Console. Refresh the page before pasting the simulation again with a different multiplier. Refreshing also restores the browser's normal geolocation. If the database has no OTW workouts, Just Row can still be tested, but the workout list will be empty.
+Open the top-right **More options** menu, select **GPS simulator**, enable **Use simulated GPS**, and choose 3, 6, or 9 m/s. Close the panel and start a session; the generated position updates once per second along a straight route near London. The workout timer runs normally. To test distance-based intervals, select a workout using the **Intervals** button before starting. Simulated sessions are saved to History and follow the normal Strava upload flow, including their generated GPS track. The simulator works on phones without location permission; the app still needs to be served from HTTPS (or localhost) for PWA installation and other secure-context features.
 
 The phone-first OTW display keeps six large data fields in a two-column, three-row grid in portrait and a three-column, two-row grid in landscape. Landscape field text and padding scale to the available screen size. Metric labels sit at the top-left of each field and include their units. A combined Start/Pause/Resume button and a Finish button stay at the bottom; Start is green, Pause amber, and Resume blue. Distance and elapsed time show session totals in Just Row and current-interval values in Intervals mode; average pace follows the same scope. Pace is shown per 500 m. Current pace updates with GPS readings; average pace refreshes every five seconds and at interval or session transitions. Time-based workout intervals show their remaining time as `mm:ss`. Tap the Stroke Rate field at each catch to record a stroke. On supported phones, install the app and launch it from the home screen to use standalone mode without the usual browser controls; a regular browser tab cannot hide them. The OTW page is a separately installable app ("NBRC On the Water", its own manifest `otw.webmanifest`) that launches `otw.html`; installing from the home page gives the main app instead, and both can be installed side by side.
 

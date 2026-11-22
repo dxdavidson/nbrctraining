@@ -33,7 +33,7 @@ const MODE_LABELS: Record<AppMode, string> = { 'just-row': 'Just Row', workout: 
 type SessionStatus = 'idle' | 'running' | 'paused' | 'completed'
 type RemoteAction = 'buttonA' | 'buttonB' | 'up' | 'down' | 'left' | 'right'
 type RemoteMap = Record<RemoteAction, string>
-type OtwPanel = 'workout' | 'summary' | 'history' | 'settings' | 'remote' | null
+type OtwPanel = 'workout' | 'summary' | 'history' | 'settings' | 'remote' | 'simulator' | null
 type WorkoutCategory = 'Distance' | 'Time' | 'Mixed' | 'None' | 'Invalid'
 
 const REMOTE_MAP_STORAGE_KEY = 'nbrctraining.otw.remoteMap'
@@ -267,6 +267,8 @@ export default function OtwApp() {
   const [audioWarning, setAudioWarning] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [activePanel, setActivePanel] = useState<OtwPanel>(null)
+  const [gpsSimulatorEnabled, setGpsSimulatorEnabled] = useState(false)
+  const [gpsSimulationMultiplier, setGpsSimulationMultiplier] = useState(1)
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const strava = useStrava()
@@ -302,7 +304,7 @@ export default function OtwApp() {
 
   const selectedWorkout = workouts.find((workout) => workout.id === selectedWorkoutId) ?? null
   const pendingWorkout = workouts.find((workout) => workout.id === pendingWorkoutId) ?? null
-  const gpsUnsupported = !navigator.geolocation
+  const gpsUnsupported = !navigator.geolocation && !gpsSimulatorEnabled
   const selectedSegments = useMemo(() => {
     if (!selectedWorkout) return { segments: [] as OtwSegment[], error: null as string | null }
     try {
@@ -802,45 +804,77 @@ export default function OtwApp() {
 
   useEffect(() => {
     if (status !== 'running') return
-    if (!navigator.geolocation) return
 
     let active = true
-    const watchId = navigator.geolocation.watchPosition(
-      (gpsPosition) => {
-        if (!active || statusRef.current !== 'running' || gpsPosition.timestamp < runStartedAtRef.current) return
-        const coords = gpsPosition.coords
-        const metrics = gpsRef.current.add({
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          accuracy: coords.accuracy,
-          speed: coords.speed,
-          timestamp: gpsPosition.timestamp,
-        }) ?? gpsMetricsRef.current
-        gpsMetricsRef.current = metrics
-        setGpsMetrics(metrics)
-        if (coords.accuracy <= 25) {
-          const nextPosition = { latitude: coords.latitude, longitude: coords.longitude }
-          lastGpsAtRef.current = Date.now()
-          positionRef.current = nextPosition
-        }
-        setGpsError(null)
-      },
-      (error) => {
-        if (!active || statusRef.current !== 'running') return
-        lastGpsAtRef.current = null
-        gpsRef.current.markGap()
-        gpsMetricsRef.current = { ...gpsMetricsRef.current, speedMps: null }
-        setGpsMetrics(gpsMetricsRef.current)
-        positionRef.current = null
-        setGpsError(`GPS error: ${error.message}`)
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 },
-    )
+    const onPosition = (gpsPosition: GeolocationPosition) => {
+      if (!active || statusRef.current !== 'running' || gpsPosition.timestamp < runStartedAtRef.current) return
+      const coords = gpsPosition.coords
+      const metrics = gpsRef.current.add({
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy: coords.accuracy,
+        speed: coords.speed,
+        timestamp: gpsPosition.timestamp,
+      }) ?? gpsMetricsRef.current
+      gpsMetricsRef.current = metrics
+      setGpsMetrics(metrics)
+      if (coords.accuracy <= 25) {
+        const nextPosition = { latitude: coords.latitude, longitude: coords.longitude }
+        lastGpsAtRef.current = Date.now()
+        positionRef.current = nextPosition
+      }
+      setGpsError(null)
+    }
+    const onError = (error: GeolocationPositionError) => {
+      if (!active || statusRef.current !== 'running') return
+      lastGpsAtRef.current = null
+      gpsRef.current.markGap()
+      gpsMetricsRef.current = { ...gpsMetricsRef.current, speedMps: null }
+      setGpsMetrics(gpsMetricsRef.current)
+      positionRef.current = null
+      setGpsError(`GPS error: ${error.message}`)
+    }
+
+    if (gpsSimulatorEnabled) {
+      const startedAt = Date.now()
+      const speedMps = 3 * gpsSimulationMultiplier
+      const update = () => {
+        const seconds = (Date.now() - startedAt) / 1000
+        const latitude = 51.5074 + (speedMps * seconds) / 111_320
+        onPosition({
+          coords: {
+            latitude,
+            longitude: -0.1278,
+            accuracy: 5,
+            altitude: null,
+            altitudeAccuracy: null,
+            heading: 0,
+            speed: speedMps,
+            toJSON: () => ({}),
+          },
+          timestamp: Date.now(),
+          toJSON: () => ({}),
+        })
+      }
+      update()
+      const timer = window.setInterval(update, 1000)
+      return () => {
+        active = false
+        window.clearInterval(timer)
+      }
+    }
+
+    if (!navigator.geolocation) return
+    const watchId = navigator.geolocation.watchPosition(onPosition, onError, {
+      enableHighAccuracy: true,
+      maximumAge: 0,
+      timeout: 15_000,
+    })
     return () => {
       active = false
       navigator.geolocation.clearWatch(watchId)
     }
-  }, [status])
+  }, [gpsSimulationMultiplier, gpsSimulatorEnabled, status])
 
   useEffect(() => {
     const cancelRemotePresses = () => {
@@ -1003,6 +1037,9 @@ export default function OtwApp() {
   const statusLabel = status === 'paused'
     ? workoutStatus ? `Paused - ${workoutStatus}` : 'Paused'
     : workoutStatus ?? (status === 'running' ? 'Recording' : status === 'completed' ? 'Complete' : '')
+  const displayedStatusLabel = gpsSimulatorEnabled && (status === 'running' || status === 'paused')
+    ? `SIMULATION · ${statusLabel}`
+    : statusLabel
   const summaryTime = workoutSummary.reduce((total, lap) => total + lap.endElapsedSeconds - lap.startElapsedSeconds, 0)
   const summaryDistance = workoutSummary.reduce((total, lap) => total + lap.endDistanceMeters - lap.startDistanceMeters, 0)
   const openPanel = (panel: Exclude<OtwPanel, null>) => {
@@ -1112,7 +1149,7 @@ export default function OtwApp() {
       <div className="otw-shell">
         <header className="otw-topbar">
           <div className="otw-heading">
-            <p aria-live="polite">{statusLabel}</p>
+            <p aria-live="polite">{displayedStatusLabel}</p>
           </div>
           <div className="otw-mode-controls" role="group" aria-label="Mode">
             {(['just-row', 'race', 'workout'] as const).map((option) => (
@@ -1144,6 +1181,7 @@ export default function OtwApp() {
                 <button type="button" onClick={() => openPanel('history')}>History</button>
                 <button type="button" onClick={() => openPanel('settings')}>Settings</button>
                 <button type="button" onClick={() => openPanel('remote')}>Remote controls</button>
+                <button type="button" onClick={() => openPanel('simulator')}>GPS simulator</button>
               </div>
             )}
           </div>
@@ -1257,7 +1295,7 @@ export default function OtwApp() {
             <section className="otw-dialog" role="dialog" aria-modal="true" aria-labelledby="otw-dialog-title">
               <header className="otw-dialog-header">
                 <h2 id="otw-dialog-title">
-                  {activePanel === 'workout' ? 'OTW Workouts' : activePanel === 'summary' ? 'Workout summary' : activePanel === 'history' ? 'History' : activePanel === 'settings' ? 'Settings' : 'Remote controls'}
+                  {activePanel === 'workout' ? 'OTW Workouts' : activePanel === 'summary' ? 'Workout summary' : activePanel === 'history' ? 'History' : activePanel === 'settings' ? 'Settings' : activePanel === 'simulator' ? 'GPS simulator' : 'Remote controls'}
                 </h2>
                 <button className="otw-dialog-close" type="button" aria-label="Close" onClick={() => setActivePanel(null)}>×</button>
               </header>
@@ -1468,6 +1506,42 @@ export default function OtwApp() {
                   </div>
                   {learningAction && <p className="otw-note">Press the remote key for {ACTION_LABELS[learningAction]}.</p>}
                   {settingsError && <p className="otw-message otw-message-error" role="alert">{settingsError}</p>}
+                </div>
+              )}
+
+              {activePanel === 'simulator' && (
+                <div className="otw-panel-content">
+                  <label className="otw-panel-label">
+                    <span>
+                      <input
+                        type="checkbox"
+                        checked={gpsSimulatorEnabled}
+                        disabled={!canChangeMode}
+                        onChange={(event) => {
+                          setGpsSimulatorEnabled(event.target.checked)
+                          setGpsError(null)
+                        }}
+                      />{' '}
+                      Use simulated GPS
+                    </span>
+                  </label>
+                  <label className="otw-panel-label">
+                    Simulated speed
+                    <select
+                      aria-label="Simulated speed"
+                      value={gpsSimulationMultiplier}
+                      disabled={!canChangeMode}
+                      onChange={(event) => setGpsSimulationMultiplier(Number(event.target.value))}
+                    >
+                      <option value={1}>3 m/s</option>
+                      <option value={2}>6 m/s</option>
+                      <option value={3}>9 m/s</option>
+                    </select>
+                  </label>
+                  <p className="otw-note">
+                    Simulated sessions are saved to History and uploaded to Strava like regular sessions. The generated track follows a straight route near London.
+                  </p>
+                  {!canChangeMode && <p className="otw-note">Pause and finish the current session before changing simulator settings.</p>}
                 </div>
               )}
             </section>

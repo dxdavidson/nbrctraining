@@ -167,6 +167,35 @@ describe('OtwApp', () => {
     expect(mocks.downloadFitSession).not.toHaveBeenCalled()
   })
 
+  it('records simulated GPS and queues the session for Strava', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.strava.connection = { connected: true, athleteId: '123', athleteName: 'Rower' }
+      mocks.strava.athleteId = '123'
+      render(<OtwApp />)
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+      fireEvent.click(screen.getByRole('button', { name: 'GPS simulator' }))
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Use simulated GPS' }))
+      fireEvent.change(screen.getByRole('combobox', { name: 'Simulated speed' }), { target: { value: '2' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+
+      expect(screen.getByText('SIMULATION · Recording')).toBeInTheDocument()
+      expect(screen.getByText('Distance (meters)').parentElement?.querySelector('strong')).toHaveTextContent('6')
+      vi.useRealTimers()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause' })) })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Finish' })) })
+
+      await waitFor(() => expect(mocks.saveOtwSession).toHaveBeenCalledWith(expect.objectContaining({
+        endedAt: expect.any(String), stravaAthleteId: '123', stravaStatus: 'pending',
+      })))
+      await waitFor(() => expect(mocks.strava.sync).toHaveBeenCalled())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not automatically queue a session after a recording storage error', async () => {
     mocks.strava.connection = { connected: true, athleteId: '123' }
     mocks.strava.athleteId = '123'
