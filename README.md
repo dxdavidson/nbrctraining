@@ -2,6 +2,31 @@
 
 NBRC Training is a React and TypeScript application for browsing rowing training plans and sending workouts to a PM5 ergometer. The frontend is served by Vite and reads plan data from the Express API backed by PostgreSQL.
 
+## Table of contents
+
+- [Prerequisites](#prerequisites)
+- [Installation](#installation)
+- [Navigation](#navigation)
+- [On-the-Water rowing](#on-the-water-rowing)
+  - [Simulate GPS locally](#simulate-gps-locally)
+- [CSV workout import](#csv-workout-import)
+- [Run Locally](#run-locally)
+  - [Open the local app on a phone](#open-the-local-app-on-a-phone)
+- [Deploying to https://nbrowingclub.com/training](#deploying-to-httpsnbrowingclubcomtraining)
+  - [Configure the Railway API](#configure-the-railway-api)
+  - [Configure Concept2 Logbook OAuth](#configure-concept2-logbook-oauth)
+  - [Configure Strava OAuth](#configure-strava-oauth)
+  - [Staging build](#staging-build)
+- [Test and Validate](#test-and-validate)
+- [Versioning](#versioning)
+- [Concept2 rankings scraper](#concept2-rankings-scraper)
+- [Concept2 Logbook export CLI](#concept2-logbook-export-cli)
+- [PM5 time-interval protocol](#pm5-time-interval-protocol)
+- [PM5 regression tests](#pm5-regression-tests)
+- [PM5 command buffering](#pm5-command-buffering)
+- [PM5 troubleshooting signs](#pm5-troubleshooting-signs)
+- [PM5 diagnostic output](#pm5-diagnostic-output)
+
 ## Prerequisites
 
 - Node.js 20 or newer
@@ -41,7 +66,29 @@ The API currently expects the database tables to contain plan, block, workout, a
 
 ## Navigation
 
-The default **Rowing Plans** page is available at `/`. **Ramp Test** at `/ramp-test` generates and sends a configurable one-minute watt ramp, then estimates 2K pace from the final complete and partial stages. **Round Robin Ergos** remains a placeholder. The **Admin** menu contains the workout importer.
+The default **Rowing Plans** page is available at `/`. **On the Water** at `/otw.html` is a dedicated coxswain display for St Ayles skiff sessions. **Ramp Test** at `/ramp-test` generates and sends a configurable one-minute watt ramp, then estimates 2K pace from the final complete and partial stages. **Round Robin Ergos** remains a placeholder. The **Admin** menu contains the workout importer.
+
+## On-the-Water rowing
+
+Open **On the Water** from the main navigation or directly at `/otw.html`. It is a second Vite entry and is included in the PWA precache for direct offline launch. Real GPS and screen-wake features require a secure context (HTTPS, or localhost); real GPS also requires location permission.
+
+### Simulate GPS
+
+Use the built-in simulator to test the OTW display without moving outdoors or using the browser console:
+
+Open the top-right **More options** menu, select **GPS simulator**, enable **Use simulated GPS**, and choose 3, 6, or 9 m/s. Close the panel and start a session; the generated position updates once per second along a straight route near London. The workout timer runs normally. To test distance-based intervals, select a workout using the **Intervals** button before starting. Simulated sessions are saved to History and follow the normal Strava upload flow, including their generated GPS track. The simulator works on phones without location permission; the app still needs to be served from HTTPS (or localhost) for PWA installation and other secure-context features.
+
+The phone-first OTW display keeps six large data fields in a two-column, three-row grid in portrait and a three-column, two-row grid in landscape. Landscape field text and padding scale to the available screen size. Metric labels sit at the top-left of each field and include their units. A combined Start/Pause/Resume button and a Finish button stay at the bottom; Start is green, Pause amber, and Resume blue. Distance and elapsed time show session totals in Just Row and current-interval values in Intervals mode; average pace follows the same scope. Pace is shown per 500 m. Current pace updates with GPS readings; average pace refreshes every five seconds and at interval or session transitions. Time-based workout intervals show their remaining time as `mm:ss`. Tap the Stroke Rate field at each catch to record a stroke. On supported phones, install the app and launch it from the home screen to use standalone mode without the usual browser controls; a regular browser tab cannot hide them. The OTW page is a separately installable app ("NBRC On the Water", its own manifest `otw.webmanifest`) that launches `otw.html`; installing from the home page gives the main app instead, and both can be installed side by side.
+
+The highlighted **Just Row**, **Race**, or **Intervals** button shows the current mode; mode changes are disabled during a running or paused session. Switching modes clears the displayed session data without deleting saved sessions; Intervals mode starts when a workout is loaded, not when the picker is opened. In **Race**, enter a positive distance in meters in the Remaining field before starting. Valid distances are saved on this device as they are entered; returning to Race restores the last saved value. Remaining counts down using GPS distance, turns red when the displayed distance reaches zero, and continues into negative values until the session is finished. In Just Row, Remaining is zero.
+
+The **Intervals** button lists all `OTW` workouts, including those in unpublished plans and blocks. Filter the list by the work interval types: Distance, Time, Mixed, or None. An Invalid category appears if a workout has an unrecognized work interval type. Workouts with no intervals or invalid intervals cannot be started. Select a workout's description and press **Load Workout** to enter Intervals mode and preview the first interval in Remaining. The top-left status shows the current work interval number, or the number of completed intervals during recovery. During recovery the Remaining field turns amber and shows **Next interval starts in**. The workout ends after the final work interval, without a final recovery. When a workout finishes, a summary shows time, GPS distance, and pace for completed work intervals only, with totals excluding recovery and unfinished intervals. Opening the page online downloads the workout catalogue and intervals into IndexedDB so they remain selectable offline. Interval changes advance automatically and trigger a beep/vibration when supported.
+
+Use the top-right menu to browse session history and export any saved session as FIT, or access stroke and remote settings. Positions with accuracy worse than 25 m and implausible jumps are filtered; small movements accumulate until they exceed the GPS noise threshold, and speed is smoothed over recent valid samples. Session records are saved to IndexedDB while rowing. Pause freezes elapsed time, distance, remaining distance and intervals; movement while paused is not recorded. Resume continues the same session. Finish is enabled only while paused and saves the session to History without downloading a file; completed intervals finish automatically. Open **History** to export a session as FIT, delete one session with the trash button, or use **Delete all history**. History lives only on the phone (IndexedDB) and is never sent to the database. The FIT file includes active-time records and pause/resume timer events. Workout laps include work intervals only, including a partially completed work interval if finished early; recovery remains in the overall activity. For older saved workouts, the original workout must still be in the local catalogue and match the saved lap labels to identify recovery; otherwise export reports an error.
+
+After the API is configured for Strava, open **Settings** on the phone and select **Connect Strava**. Authorize activity uploads; each athlete connects their own account. New completed sessions are queued for that account and uploaded automatically when the app is open and online. FIT data is generated in memory and sent through the API to Strava, including the recorded GPS track. History shows upload status and can upload older sessions or retry a known failure. Existing FIT export remains available. If an upload outcome is unknown, check Strava before taking further action; it is not automatically resent. Pending sessions are retained on the phone, do not transfer to a different Strava athlete, and sync when the app is next open and online. Closing the app prevents background sync. Deleting a session also deletes its local pending upload. Disconnecting removes the API's saved tokens, but does not revoke authorization at Strava; revoke it in Strava's connected-app settings if needed.
+
+The display uses Screen Wake Lock when available and a muted-video fallback otherwise. For a Bluetooth remote that sends keyboard events to the browser, use **Learn** in Remote controls to map both buttons and each D-pad direction. A short press of either button starts, pauses or resumes on release; holding for 3 seconds or longer does nothing. Finish is only available on screen. Each D-pad direction records a stroke. Existing remote mappings migrate Start and Stop to A and B and Stroke to Up; check and learn the remaining directions as needed. Controllers that send gamepad or mouse events rather than keyboard events are not supported by these mappings. Stroke-rate timeout defaults to 3 seconds (configurable from 2–10), the averaging window can be set to 4, 5, or 6 catch intervals, and the expected slowest rate (used for a timeout warning) can be adjusted from 16–22 spm.
 
 ## CSV workout import
 
@@ -75,6 +122,29 @@ To use a different API URL, add this optional variable to the root `.env` before
 ```dotenv
 VITE_API_BASE_URL=http://localhost:4000
 ```
+
+### Open the local app on a phone
+
+You can use a phone on the same Wi-Fi network to test the app running on your computer:
+
+1. On the computer, run `ipconfig` and note the IPv4 address for its Wi-Fi adapter (for example, `192.168.1.23`). Do not use `localhost` or `127.0.0.1` on the phone; those addresses refer to the phone itself.
+2. In the repository root `.env`, set `VITE_API_BASE_URL` to the computer's address and API port:
+
+   ```dotenv
+   VITE_API_BASE_URL=http://192.168.1.23:4000
+   ```
+
+   Replace the example address with the computer's actual IPv4 address. Restart Vite after changing `.env`.
+3. Keep the API running in one terminal (`cd server`, then `npm run dev`). In a second terminal, start Vite so it accepts connections from the network:
+
+   ```powershell
+   npm run dev -- --host 0.0.0.0
+   ```
+
+4. On the phone, open `http://192.168.1.23:5173` (or `http://192.168.1.23:5173/otw.html` for On the Water), using the same computer address.
+5. If prompted by Windows Firewall, allow Node.js on private networks. If `CLIENT_ORIGIN` is configured for the API, include the phone's frontend origin, such as `http://192.168.1.23:5173`.
+
+The On-the-Water GPS and screen-wake features require a secure context. A plain HTTP LAN address is not considered secure by most phone browsers, so those features require HTTPS when testing from a phone.
 
 The API port can be changed with `PORT`. For a deployed frontend, set `CLIENT_ORIGIN` on the API to the allowed frontend origin or comma-separated origins.
 
@@ -152,7 +222,42 @@ Upload the contents of `dist/` to the `/training` path on the host. The host mus
 
 After deployment, load `https://nbrowingclub.com/training` and confirm plan data loads. The browser should request it from `https://your-server-production.up.railway.app/api/...`.
 
+### Configure Strava OAuth
+
+Create a Strava API application and set its authorization callback domain to the public hostname of the Express API. Apply [the Strava migration](db/migrations/2026-11-19-add-strava.sql) to the target database using your normal deployment process; do not apply it to a shared database without authorization. Add these variables to the Railway Express service:
+
+```dotenv
+STRAVA_CLIENT_ID=<Strava application client ID>
+STRAVA_CLIENT_SECRET=<Strava application client secret>
+STRAVA_REDIRECT_URI=https://your-server-production.up.railway.app/auth/strava/callback
+STRAVA_FRONTEND_URL=https://nbrowingclub.com/training/otw.html
+```
+
+For local development, use the corresponding API callback, such as `http://localhost:4000/auth/strava/callback`, and `http://localhost:5173/otw.html` for the frontend. The frontend origin must match `STRAVA_FRONTEND_URL` and be permitted by `CLIENT_ORIGIN`. HTTPS is required for cross-site cookies in production. Each athlete authorizes `activity:write` in Strava; access and rotating refresh tokens are stored server-side. Do not put secrets or athlete tokens in `VITE_` variables, source control, or browser code. Strava may restrict which athletes can authorize an unapproved application; check the app's API settings before rollout.
+
+The API stores tokens and upload identifiers/status in PostgreSQL, but not the FIT file or GPS records. Upload processing is asynchronous. Network failures after submission can leave an uncertain outcome to prevent duplicate activities; check the athlete's Strava account before handling those cases manually. A browser that blocks cross-site cookies may prevent the connection from working when the frontend and API are on different sites.
+
 The Netlify deployment is unaffected: its build runs `npm run build` without `BASE_PATH` set, so it keeps using `/` as the base and continues serving from the domain root.
+
+### Staging build
+
+To test a branch against a staging API, build for a separate sub-path (`/trainingdev/`, uploaded to `public_html/trainingdev`). From the repo root:
+
+```powershell
+.\scripts\build-staging.ps1
+```
+
+The script builds into `dist-staging\` (leaving `dist\` untouched), rewrites `RewriteBase` in its `.htaccess`, and creates `dist-staging.zip`. Upload the zip to `public_html/trainingdev` and extract it there. The production `dist\` build is unaffected, and the script restores your environment variables when it finishes.
+
+It sets these for the build:
+
+- `BASE_PATH=/trainingdev/`
+- `VITE_API_BASE_URL=https://nbrctraining-staging.up.railway.app`
+- `VITE_ENV_LABEL=STAGING`, which adds an orange banner with the build date and time in UTC and a `[STAGING]` tab title, and renames the installed PWAs "NBRC Training (STAGING)" and "NBRC On the Water (STAGING)" with an orange theme colour.
+
+Override any of them with `-BasePath`, `-ApiUrl` and `-Label`, for example `.\scripts\build-staging.ps1 -ApiUrl https://other-api.example.com`. Set `CLIENT_ORIGIN` on the staging API to the frontend origin (for example `https://nbrowingclub.com`, without a path).
+
+After the first upload, uninstall any old copy of the app from your phone and clear the site data before reinstalling, so the new manifest is used.
 
 ## Test and Validate
 
@@ -370,5 +475,6 @@ Interval 1: rest + configure
 - `GET /api/blocks?plan_id=<uuid>`
 - `GET /api/workouts?block_id=<uuid>`
 - `GET /api/intervals?workout_id=<uuid>`
+- `GET /api/otw/workouts` — all OTW workouts with their intervals, regardless of plan or block publication
 
 All routes require the API server to be running and, for successful database-backed responses, a valid `DATABASE_URL`.

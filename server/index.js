@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { pool } from './db.js'
 import { groupWorkouts, parseWorkoutCsv } from './csvImport.js'
 import { registerConcept2Routes } from './concept2Auth.js'
+import { registerStravaRoutes } from './strava.js'
 
 const app = express()
 const PORT = process.env.PORT || 4000
@@ -27,6 +28,7 @@ app.use(cookieParser())
 app.use(express.text({ type: ['text/csv', 'text/plain'], limit: '2mb' }))
 
 registerConcept2Routes(app)
+registerStravaRoutes(app, pool)
 
 function hasValidImportToken(request) {
   const configuredToken = process.env.IMPORT_TOKEN
@@ -129,6 +131,42 @@ app.get('/api/intervals', async (req, res) => {
   } catch (err) {
     console.error(err)
     res.status(500).json({ error: 'Failed to fetch intervals' })
+  }
+})
+
+app.get('/api/otw/workouts', async (_req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT w.id, w.workout_code, w.description, p.title AS plan_title, b.title AS block_title, b.block_code,
+              COALESCE(
+                json_agg(json_build_object(
+                  'id', i.id,
+                  'workout_id', i.workout_id,
+                  'interval_code', i.interval_code,
+                  'interval_order', i.interval_order,
+                  'repeat_count', i.repeat_count,
+                  'work_kind', i.work_kind,
+                  'work_value', i.work_value,
+                  'spm', i.spm,
+                  'recovery_kind', i.recovery_kind,
+                  'recovery_value', i.recovery_value,
+                  'target_mode', i.target_mode,
+                  'target_value', i.target_value
+                ) ORDER BY i.interval_order) FILTER (WHERE i.id IS NOT NULL),
+                '[]'::json
+              ) AS intervals
+       FROM workouts w
+       JOIN blocks b ON b.id = w.block_id
+       JOIN plans p ON p.id = b.plan_id
+       LEFT JOIN intervals i ON i.workout_id = w.id
+       WHERE w.wk_type = 'OTW'
+       GROUP BY w.id, p.title, b.title, b.block_code
+       ORDER BY p.title, b.title, w.sort_order NULLS LAST, w.week_commencing, w.workout_code`
+    )
+    res.json(rows)
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ error: 'Failed to fetch OTW workouts' })
   }
 })
 
