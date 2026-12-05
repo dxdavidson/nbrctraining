@@ -216,13 +216,15 @@ Create `.env.production` in the repository root and set the public API domain. T
 VITE_API_BASE_URL=https://your-server-production.up.railway.app
 ```
 
-Build for the `/training` sub-path:
+Create the production ZIP for the `/training` sub-path:
 
 ```powershell
-$env:BASE_PATH='/training/'; npm run build
+.\scripts\build-production.ps1
 ```
 
-Upload the contents of `dist/` to the `/training` path on the host. The host must be configured to serve `index.html` for any unmatched path under `/training` (SPA fallback), since routes like `/training/plans/:id` are handled client-side.
+The script builds `dist\` and creates `dist.zip` in the repository root. Upload and extract the ZIP in `public_html/training`; its root contains the site files, including `.htaccess` for the Apache SPA fallback. The host must serve `index.html` for unmatched paths under `/training`, since routes like `/training/plans/:id` are handled client-side. The ZIP contains the frontend only; deploy API and database changes separately.
+
+The script uses Vite's production environment files for the API URL and ignores inherited `VITE_API_BASE_URL` and `VITE_ENV_LABEL` values to avoid accidentally using shell settings from a staging build. Vite's `.env.production.local` and `.env.local`, if present, can still override values from `.env.production`; check the API URL printed by the script. It requires an HTTPS API origin other than localhost and restores the shell environment after it finishes.
 
 After deployment, load `https://nbrowingclub.com/training` and confirm plan data loads. The browser should request it from `https://your-server-production.up.railway.app/api/...`.
 
