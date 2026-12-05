@@ -15,6 +15,11 @@
   margin: 0 0 1rem;
 }
 
+.pm5-workout-sender-limit {
+  margin: 0.5rem 0 0;
+  font-weight: 600;
+}
+
 .pm5-workout-sender-connection-details {
   margin: 0 0 1rem;
 }

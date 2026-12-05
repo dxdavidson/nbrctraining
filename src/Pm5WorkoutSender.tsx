@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useEstimated2kSeconds } from './hooks/useEstimated2kSeconds'
 import type { Interval, Workout } from './api'
 import { calculatePaceGuidance, isPaceGuidanceMode, isWolverineLevel, requiresStrokeRate } from './paceGuidance'
@@ -279,6 +279,7 @@ export default function Pm5WorkoutSender({
   preferredUnits = 'watts',
 }: Pm5WorkoutSenderProps & { requireEstimated2k?: boolean; sendButtonLabel?: string; preferredUnits?: Pm5PreferredUnits }) {
   const diagnosticsEnabled = new URLSearchParams(window.location.search).get('diagnostics') === '1'
+  const intervalLimitMessageId = useId()
   const [estimated2kSeconds] = useEstimated2kSeconds()
   const [pm5, setPm5] = useState<any>(null)
   const [isConnected, setIsConnected] = useState(false)
@@ -300,6 +301,13 @@ export default function Pm5WorkoutSender({
     () => [...intervals].sort((a, b) => a.interval_order - b.interval_order),
     [intervals]
   )
+  const totalIntervalCount = orderedIntervals.reduce(
+    (count, interval) => count + Math.max(1, interval.repeat_count ?? 1),
+    0
+  )
+  const exceedsIntervalLimit = totalIntervalCount > MAX_PM5_VARIABLE_INTERVALS
+    && orderedIntervals.some((interval) => toPm5Target(interval, estimated2kSeconds) !== null)
+  const intervalLimitMessage = `This workout has ${totalIntervalCount} intervals including repeats. Workouts with pace targets are limited to ${MAX_PM5_VARIABLE_INTERVALS} intervals when sent to the PM5.`
 
   const loadConcept2Status = () => {
     let cancelled = false
@@ -427,6 +435,11 @@ export default function Pm5WorkoutSender({
   }
 
   const sendWorkoutToPm5 = async () => {
+    if (exceedsIntervalLimit) {
+      setError(intervalLimitMessage)
+      return
+    }
+
     if (requireEstimated2k && (!estimated2kSeconds || estimated2kSeconds <= 0)) {
       setStatus('Enter an estimated 2K time before sending a workout to the PM5.')
       return
@@ -463,24 +476,10 @@ export default function Pm5WorkoutSender({
 
       let intervalIndex = 0
       let screenSent = false
-      const totalIntervalCount = orderedIntervals.reduce(
-        (count, interval) => count + Math.max(1, interval.repeat_count ?? 1),
-        0
-      )
       const useVariableInterval = totalIntervalCount > 1
-      const hasPaceTargets = orderedIntervals.some((interval) => toPm5Target(interval, estimated2kSeconds) !== null)
-      const effectiveIntervalCount = hasPaceTargets
-        ? Math.min(totalIntervalCount, MAX_PM5_VARIABLE_INTERVALS)
-        : totalIntervalCount
-      if (totalIntervalCount > effectiveIntervalCount) {
-        setCommandLog((previous) => appendCommandHistory(previous, `[info] PM5 pace-target workouts are limited to ${MAX_PM5_VARIABLE_INTERVALS} intervals. Sending only the first ${effectiveIntervalCount}.`))
-      }
-      outerLoop: for (const interval of orderedIntervals) {
+      for (const interval of orderedIntervals) {
         const repeatCount = Math.max(1, interval.repeat_count ?? 1)
         for (let repeat = 0; repeat < repeatCount; repeat += 1) {
-          if (intervalIndex >= effectiveIntervalCount) {
-            break outerLoop
-          }
           const intervalType = getIntervalType(interval.work_kind)
           const durationType = getDurationType(interval.work_kind)
           const workValue = interval.work_value ?? 0
@@ -524,7 +523,7 @@ export default function Pm5WorkoutSender({
           }
 
           const target = withPreferredUnitsFallback(rawTarget, preferredUnits)
-          const isLastInterval = intervalIndex === effectiveIntervalCount - 1
+          const isLastInterval = intervalIndex === totalIntervalCount - 1
           const isScreenBoundary = (intervalIndex + 1) % SCREEN_STATE_INTERVAL_CADENCE === 0
           const shouldSendScreen = isLastInterval || (intervalIndex > 0 && isScreenBoundary)
 
@@ -690,11 +689,17 @@ export default function Pm5WorkoutSender({
             <button
               type="button"
               onClick={sendWorkoutToPm5}
-              disabled={(requireEstimated2k && (!estimated2kSeconds || estimated2kSeconds <= 0)) || !pm5 || !isConnected || isSending || isMonitoringWorkout || orderedIntervals.length === 0}
+              disabled={exceedsIntervalLimit || (requireEstimated2k && (!estimated2kSeconds || estimated2kSeconds <= 0)) || !pm5 || !isConnected || isSending || isMonitoringWorkout || orderedIntervals.length === 0}
+              aria-describedby={exceedsIntervalLimit ? intervalLimitMessageId : undefined}
             >
               {sendButtonLabel}
             </button>
           </div>
+          {exceedsIntervalLimit && (
+            <p id={intervalLimitMessageId} className="pm5-workout-sender-limit">
+              {intervalLimitMessage}
+            </p>
+          )}
           {connectToC2Logbook && (
             <label className="pm5-workout-sender-stay-connected">
               <input

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchOtwWorkouts, stravaLoginUrl, type OtwWorkout } from '../api'
-import { formatElapsed, formatPacePer500m, GpsAccumulator, type GpsMetrics } from './gps'
+import {
+  AUDIO_METRICS, AUDIO_MODES, DEFAULT_AUDIO_SETTINGS, describeAudioProgress, isAudioSettings,
+  type AudioMetric, type AudioMode, type AudioSettings,
+} from './audio'
+import { distanceBetweenMeters, formatElapsed, formatPacePer500m, GpsAccumulator, type GpsMetrics, type OtwLocation } from './gps'
 import { downloadFitSession } from './fitExport'
 import {
   advanceInterval,
@@ -27,7 +31,7 @@ import { StrokeRateTracker } from './strokeRate'
 import { useScreenAwake } from './useScreenAwake'
 import { useStrava } from './useStrava'
 
-type AppMode = 'just-row' | 'workout' | 'race'
+type AppMode = AudioMode
 
 const MODE_LABELS: Record<AppMode, string> = { 'just-row': 'Just Row', workout: 'Intervals', race: 'Race' }
 type SessionStatus = 'idle' | 'running' | 'paused' | 'completed'
@@ -39,6 +43,8 @@ type WorkoutCategory = 'Distance' | 'Time' | 'Mixed' | 'None' | 'Invalid'
 const REMOTE_MAP_STORAGE_KEY = 'nbrctraining.otw.remoteMap'
 const STROKE_SETTINGS_STORAGE_KEY = 'nbrctraining.otw.strokeSettings'
 const RACE_DISTANCE_STORAGE_KEY = 'nbrctraining.otw.raceDistance'
+const RACE_AUTO_START_STORAGE_KEY = 'nbrctraining.otw.raceAutoStart'
+const AUDIO_SETTINGS_STORAGE_KEY = 'nbrctraining.otw.audioSettings'
 const DEFAULT_REMOTE_MAP: RemoteMap = {
   buttonA: 'Space',
   buttonB: 'Escape',
@@ -74,9 +80,57 @@ interface StrokeSettings {
   slowestExpectedSpm: number
 }
 
+interface RaceAutoStartSettings {
+  enabled: boolean
+  durationSeconds: number
+  paceSeconds: number
+}
+
+const DEFAULT_RACE_AUTO_START: RaceAutoStartSettings = {
+  enabled: true,
+  durationSeconds: 5,
+  paceSeconds: 195,
+}
+
+function parseAutoStartPace(value: string): number | null {
+  const match = /^(\d{1,2}):([0-5]\d)$/.exec(value.trim())
+  if (!match) return null
+  const seconds = Number(match[1]) * 60 + Number(match[2])
+  return seconds >= 42 && seconds <= 3600 ? seconds : null
+}
+
+function formatAutoStartPace(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+function loadRaceAutoStartSettings(): { value: RaceAutoStartSettings; error: string | null } {
+  try {
+    const saved = window.localStorage.getItem(RACE_AUTO_START_STORAGE_KEY)
+    if (saved === null) return { value: DEFAULT_RACE_AUTO_START, error: null }
+    const parsed: unknown = JSON.parse(saved)
+    if (typeof parsed === 'object' && parsed !== null) {
+      const values = parsed as Record<string, unknown>
+      if (typeof values.enabled === 'boolean' &&
+        typeof values.durationSeconds === 'number' && Number.isInteger(values.durationSeconds) &&
+        values.durationSeconds >= 1 && values.durationSeconds <= 30 &&
+        typeof values.paceSeconds === 'number' && Number.isInteger(values.paceSeconds) &&
+        values.paceSeconds >= 42 && values.paceSeconds <= 3600) {
+        return { value: { enabled: values.enabled, durationSeconds: values.durationSeconds, paceSeconds: values.paceSeconds }, error: null }
+      }
+    }
+    return { value: DEFAULT_RACE_AUTO_START, error: 'Saved race auto start settings are invalid; defaults are in use.' }
+  } catch (error) {
+    return { value: DEFAULT_RACE_AUTO_START, error: `Race auto start settings could not be loaded: ${errorMessage(error)}` }
+  }
+}
+
 function validRaceDistance(value: string): boolean {
   const distance = Number(value)
   return value.trim() !== '' && Number.isFinite(distance) && distance > 0 && distance <= Number.MAX_SAFE_INTEGER
+}
+
+function countWorkIntervals(segments: OtwSegment[], end = segments.length): number {
+  return segments.slice(0, end).filter((segment) => segment.kind === 'work').length
 }
 
 function loadRaceDistance(): { value: string; error: string | null } {
@@ -162,6 +216,41 @@ function loadStrokeSettings(): StrokeSettings {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function loadAudioSettings(): { value: AudioSettings; error: string | null } {
+  try {
+    const saved = window.localStorage.getItem(AUDIO_SETTINGS_STORAGE_KEY)
+    if (saved === null) return { value: DEFAULT_AUDIO_SETTINGS, error: null }
+    const parsed: unknown = JSON.parse(saved)
+    if (isAudioSettings(parsed)) return { value: parsed, error: null }
+    if (typeof parsed === 'object' && parsed !== null && !('recoveryWarningSeconds' in parsed)) {
+      const upgraded = { ...parsed, recoveryWarningSeconds: DEFAULT_AUDIO_SETTINGS.recoveryWarningSeconds }
+      if (isAudioSettings(upgraded)) return { value: upgraded, error: null }
+    }
+    return { value: DEFAULT_AUDIO_SETTINGS, error: 'Saved audio settings are invalid; defaults are in use.' }
+  } catch (error) {
+    return { value: DEFAULT_AUDIO_SETTINGS, error: `Audio settings could not be loaded: ${errorMessage(error)}` }
+  }
+}
+
+function watchSimulatedPosition(speed: number, onPosition: PositionCallback, origin?: { latitude: number; longitude: number }): number {
+  const startedAt = Date.now()
+  const latitude = origin?.latitude ?? 51.5074
+  const longitude = origin?.longitude ?? -0.1278
+  const update = () => {
+    const seconds = (Date.now() - startedAt) / 1000
+    onPosition({
+      coords: {
+        latitude: latitude + (speed * seconds) / 111_320, longitude, accuracy: 5, speed,
+        altitude: null, altitudeAccuracy: null, heading: 0, toJSON: () => ({}),
+      },
+      timestamp: Date.now(),
+      toJSON: () => ({}),
+    })
+  }
+  update()
+  return window.setInterval(update, 1000)
 }
 
 function formatDistance(distanceMeters: number): string {
@@ -259,6 +348,18 @@ export default function OtwApp() {
   const [learningAction, setLearningAction] = useState<RemoteAction | null>(null)
   const [remoteMap, setRemoteMap] = useState<RemoteMap>(loadRemoteMap)
   const [strokeSettings, setStrokeSettings] = useState<StrokeSettings>(loadStrokeSettings)
+  const [loadedAudio] = useState(loadAudioSettings)
+  const [audioSettings, setAudioSettings] = useState(loadedAudio.value)
+  const [audioSettingsError, setAudioSettingsError] = useState<string | null>(loadedAudio.error)
+  const [speechError, setSpeechError] = useState<string | null>(null)
+  const [audioTimeDraft, setAudioTimeDraft] = useState(() => String(loadedAudio.value.timeMinutes))
+  const [audioDistanceDraft, setAudioDistanceDraft] = useState(() => String(loadedAudio.value.distanceMeters))
+  const [audioRecoveryDraft, setAudioRecoveryDraft] = useState(() => String(loadedAudio.value.recoveryWarningSeconds))
+  const [loadedAutoStart] = useState(loadRaceAutoStartSettings)
+  const [autoStartSettings, setAutoStartSettings] = useState(loadedAutoStart.value)
+  const [autoStartPace, setAutoStartPace] = useState(() => formatAutoStartPace(loadedAutoStart.value.paceSeconds))
+  const [autoStartError, setAutoStartError] = useState<string | null>(loadedAutoStart.error)
+  const [autoStartBlocked, setAutoStartBlocked] = useState(false)
   const [savedRaceDistance, setSavedRaceDistance] = useState(loadRaceDistance)
   const [raceDistance, setRaceDistance] = useState(savedRaceDistance.value)
   const [raceStartDistance, setRaceStartDistance] = useState<number | null>(null)
@@ -297,6 +398,9 @@ export default function OtwApp() {
   const lastStrokeAtRef = useRef(Number.NEGATIVE_INFINITY)
   const lastControlAtRef = useRef(Number.NEGATIVE_INFINITY)
   const audioContextRef = useRef<AudioContext | null>(null)
+  const speechUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
+  const audioScheduleRef = useRef<{ frequency: AudioSettings['frequency']; interval: number; bucket: number; segmentIndex: number | null } | null>(null)
+  const recoveryAudioRef = useRef<{ index: number; started: boolean; warned: boolean } | null>(null)
   const cachedWorkoutsRef = useRef(false)
   const startInProgressRef = useRef(false)
   const cadenceRef = useRef<number | null>(null)
@@ -315,11 +419,50 @@ export default function OtwApp() {
   }, [selectedWorkout])
   const wakeStatus = useScreenAwake(true)
 
+  const speak = useCallback((text: string, priority = false, force = false) => {
+    if ((!audioSettings.enabled && !force) || !text) return
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+      setSpeechError('Speech is not supported on this device or browser.')
+      return
+    }
+    try {
+      const synthesizer = window.speechSynthesis
+      if (priority) synthesizer.cancel()
+      else if (synthesizer.speaking || synthesizer.pending) return
+      const utterance = new window.SpeechSynthesisUtterance(text)
+      speechUtteranceRef.current = utterance
+      utterance.onend = () => {
+        if (speechUtteranceRef.current === utterance) speechUtteranceRef.current = null
+      }
+      utterance.onerror = (event) => {
+        if (speechUtteranceRef.current === utterance) speechUtteranceRef.current = null
+        if (event.error !== 'canceled' && event.error !== 'interrupted') {
+          setSpeechError(`Speech could not be played: ${event.error}`)
+        }
+      }
+      setSpeechError(null)
+      synthesizer.speak(utterance)
+    } catch (error) {
+      speechUtteranceRef.current = null
+      setSpeechError(`Speech could not be played: ${errorMessage(error)}`)
+    }
+  }, [audioSettings.enabled])
+
   const setSessionStatus = useCallback((nextStatus: SessionStatus) => {
-    if (statusRef.current !== nextStatus) statusRevisionRef.current += 1
+    const previous = statusRef.current
+    if (previous !== nextStatus) {
+      statusRevisionRef.current += 1
+      if (audioSettings.enabled && audioSettings.stateChanges) {
+        if (nextStatus === 'running') speak(previous === 'paused' ? 'Resumed' : 'Started', true)
+        else if (nextStatus === 'paused') speak('Paused', true)
+        else if (nextStatus === 'completed') speak('Finished', true)
+      } else if (audioSettings.enabled && nextStatus !== 'running' && window.speechSynthesis) {
+        window.speechSynthesis.cancel()
+      }
+    }
     statusRef.current = nextStatus
     setStatus(nextStatus)
-  }, [])
+  }, [audioSettings.enabled, audioSettings.stateChanges, speak])
 
   const saveRaceDistance = useCallback((value: string) => {
     try {
@@ -350,6 +493,38 @@ export default function OtwApp() {
       setSettingsError(`Stroke settings could not be saved: ${errorMessage(error)}`)
     }
   }, [])
+
+  const saveAutoStartSettings = useCallback((nextSettings: RaceAutoStartSettings) => {
+    setAutoStartSettings(nextSettings)
+    try {
+      window.localStorage.setItem(RACE_AUTO_START_STORAGE_KEY, JSON.stringify(nextSettings))
+      setAutoStartError(null)
+    } catch (error) {
+      setAutoStartError(`Race auto start settings could not be saved: ${errorMessage(error)}`)
+    }
+  }, [])
+
+  const saveAudioSettings = useCallback((nextSettings: AudioSettings) => {
+    setAudioSettings(nextSettings)
+    audioScheduleRef.current = null
+    if (!nextSettings.enabled && window.speechSynthesis) {
+      window.speechSynthesis.cancel()
+      speechUtteranceRef.current = null
+      setSpeechError(null)
+    }
+    try {
+      window.localStorage.setItem(AUDIO_SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings))
+      setAudioSettingsError(null)
+    } catch (error) {
+      setAudioSettingsError(`Audio settings could not be saved: ${errorMessage(error)}`)
+    }
+  }, [])
+
+  const setAudioMetric = (metric: AudioMetric, targetModes: AudioMode[], checked: boolean) => {
+    const row = { ...audioSettings.metrics[metric] }
+    targetModes.forEach((targetMode) => { row[targetMode] = checked })
+    saveAudioSettings({ ...audioSettings, metrics: { ...audioSettings.metrics, [metric]: row } })
+  }
 
   const elapsedNow = useCallback(() => {
     return statusRef.current === 'running'
@@ -505,10 +680,12 @@ export default function OtwApp() {
     setActiveSegments([])
     lapStartedAtRef.current = 0
     lapStartDistanceRef.current = 0
+    audioScheduleRef.current = null
+    recoveryAudioRef.current = null
     setRaceStartDistance(null)
   }, [setSessionStatus])
 
-  const startSession = useCallback(async () => {
+  const startSession = useCallback(async (autoLocations?: OtwLocation[]) => {
     if (statusRef.current !== 'idle' && statusRef.current !== 'completed') return
 
     if (mode === 'workout' && !selectedWorkout) {
@@ -522,7 +699,7 @@ export default function OtwApp() {
     if (mode === 'race' && !validRaceDistance(raceDistance)) return
     if (startInProgressRef.current) return
 
-    const startedAt = Date.now()
+    const startedAt = autoLocations?.[0].timestamp ?? Date.now()
     const newSession = createOtwSession(mode)
     if (selectedWorkout && mode === 'workout') {
       newSession.workoutId = selectedWorkout.id
@@ -532,8 +709,8 @@ export default function OtwApp() {
     const initialRecord: OtwRecord = {
       timestamp: startedAt,
       elapsedSeconds: 0,
-      latitude: null,
-      longitude: null,
+      latitude: autoLocations?.[0].latitude ?? null,
+      longitude: autoLocations?.[0].longitude ?? null,
       speedMps: null,
       distanceMeters: 0,
       cadence: null,
@@ -549,6 +726,7 @@ export default function OtwApp() {
       ])
     } catch (error) {
       setStorageError(errorMessage(error))
+      if (autoLocations) setAutoStartBlocked(true)
       return
     } finally {
       startInProgressRef.current = false
@@ -567,7 +745,35 @@ export default function OtwApp() {
     strokeTrackerRef.current?.reset()
     elapsedBeforeRunRef.current = 0
     setElapsedSeconds(0)
-    recordsRef.current = [initialRecord]
+    const records = [initialRecord]
+    if (autoLocations) {
+      let previousTimestamp = startedAt
+      for (const location of autoLocations) {
+        if (location.timestamp - previousTimestamp > 3000) gpsRef.current.markGap()
+        previousTimestamp = location.timestamp
+        const metrics = gpsRef.current.add(location)
+        gpsMetricsRef.current = metrics
+        positionRef.current = { latitude: location.latitude, longitude: location.longitude }
+        lastGpsAtRef.current = Date.now()
+        if (location.timestamp === startedAt) continue
+        records.push({
+          timestamp: location.timestamp,
+          elapsedSeconds: (location.timestamp - startedAt) / 1000,
+          latitude: location.latitude,
+          longitude: location.longitude,
+          speedMps: metrics.speedMps,
+          distanceMeters: metrics.distanceMeters,
+          cadence: null,
+        })
+      }
+      setGpsMetrics(gpsMetricsRef.current)
+      setElapsedSeconds((Date.now() - startedAt) / 1000)
+      records.slice(1).forEach((record, index) => {
+        queueStorageWrite(() => appendOtwRecord(newSession.id, index + 1, record))
+      })
+      if (navigator.vibrate) navigator.vibrate([120, 70, 120])
+    }
+    recordsRef.current = records
     sessionRef.current = newSession
     setSession(newSession)
     setRaceStartDistance(mode === 'race' ? Number(raceDistance) : null)
@@ -578,12 +784,19 @@ export default function OtwApp() {
     setProgress(progressRef.current)
     lapStartedAtRef.current = 0
     lapStartDistanceRef.current = 0
+    audioScheduleRef.current = {
+      frequency: audioSettings.frequency,
+      interval: audioSettings.frequency === 'time' ? audioSettings.timeMinutes * 60 : audioSettings.distanceMeters,
+      bucket: 0,
+      segmentIndex: mode === 'workout' ? 0 : null,
+    }
+    recoveryAudioRef.current = null
     const AudioContextConstructor = window.AudioContext
     if (!audioContextRef.current && AudioContextConstructor) {
       audioContextRef.current = new AudioContextConstructor()
     }
     setSessionStatus('running')
-  }, [mode, raceDistance, selectedSegments, selectedWorkout, setSessionStatus])
+  }, [audioSettings.distanceMeters, audioSettings.frequency, audioSettings.timeMinutes, mode, queueStorageWrite, raceDistance, selectedSegments, selectedWorkout, setSessionStatus])
 
   const stroke = useCallback(() => {
     if (statusRef.current !== 'running') return
@@ -758,19 +971,47 @@ export default function OtwApp() {
         elapsed,
         gpsMetricsRef.current.distanceMeters,
       )
-      if (!next.changed) return
-
-      const oldSegment = segmentsRef.current[previous.index]
-      if (oldSegment) {
-        closeLap(oldSegment, elapsed, gpsMetricsRef.current.distanceMeters)
-        playIntervalSignal()
+      if (next.changed) {
+        const oldSegment = segmentsRef.current[previous.index]
+        if (oldSegment) {
+          closeLap(oldSegment, elapsed, gpsMetricsRef.current.distanceMeters)
+          playIntervalSignal()
+        }
+        progressRef.current = next
+        setProgress(next)
+        if (next.finished) {
+          void finishSession(true)
+          return
+        }
       }
-      progressRef.current = next
-      setProgress(next)
-      if (next.finished) void finishSession(true)
+      const segment = segmentsRef.current[next.index]
+      if (segment.kind !== 'recovery') {
+        recoveryAudioRef.current = null
+        return
+      }
+      if (recoveryAudioRef.current?.index !== next.index) {
+        recoveryAudioRef.current = { index: next.index, started: false, warned: false }
+      }
+      const recoveryAudio = recoveryAudioRef.current
+      const left = intervalRemaining(segment, next.segmentStartedAt, next.segmentStartDistance, elapsed, gpsMetricsRef.current.distanceMeters)
+      if (!audioSettings.enabled) return
+      const completedIntervals = countWorkIntervals(segmentsRef.current, next.index)
+      if (!recoveryAudio.started) {
+        recoveryAudio.started = true
+        const amount = Math.ceil(left)
+        const unit = segment.measure === 'time' ? (amount === 1 ? 'second' : 'seconds') : 'metres'
+        const totalIntervals = countWorkIntervals(segmentsRef.current)
+        speak(`Completed interval ${completedIntervals} of ${totalIntervals}, recover for ${amount} ${unit}`, true)
+        if (segment.measure === 'time' && left <= audioSettings.recoveryWarningSeconds) recoveryAudio.warned = true
+      } else if (segment.measure === 'time' && !recoveryAudio.warned &&
+        left > 0 && left <= audioSettings.recoveryWarningSeconds) {
+        recoveryAudio.warned = true
+        const seconds = Math.ceil(left)
+        speak(`Interval ${completedIntervals + 1} starts in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`, true)
+      }
     }, 250)
     return () => window.clearInterval(timer)
-  }, [closeLap, elapsedNow, finishSession, mode, playIntervalSignal, status])
+  }, [audioSettings.enabled, audioSettings.recoveryWarningSeconds, closeLap, elapsedNow, finishSession, mode, playIntervalSignal, speak, status])
 
   useEffect(() => {
     if (status !== 'running') return
@@ -801,6 +1042,92 @@ export default function OtwApp() {
     }, 1000)
     return () => window.clearInterval(timer)
   }, [elapsedNow, persistSession, queueStorageWrite, status])
+
+  const autoStartArmed = mode === 'race' && status === 'idle' && autoStartSettings.enabled &&
+    validRaceDistance(raceDistance) && !autoStartBlocked && parseAutoStartPace(autoStartPace) !== null &&
+    activePanel === null
+
+  useEffect(() => {
+    if (!autoStartArmed) return
+
+    let active = true
+    let previous: OtwLocation | null = null
+    let qualifying: OtwLocation[] = []
+    let triggered = false
+    const reset = () => {
+      previous = null
+      qualifying = []
+    }
+    const onPosition = (position: GeolocationPosition) => {
+      if (!active || statusRef.current !== 'idle') return
+      const { coords, timestamp } = position
+      const location: OtwLocation = {
+        latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy,
+        speed: coords.speed, timestamp,
+      }
+      if (!Number.isFinite(location.latitude) || Math.abs(location.latitude) > 90 ||
+        !Number.isFinite(location.longitude) || Math.abs(location.longitude) > 180 ||
+        !Number.isFinite(location.accuracy) || location.accuracy < 0 || location.accuracy > 25 ||
+        !Number.isFinite(timestamp) || Date.now() - timestamp > 3000 || timestamp > Date.now() + 1000) {
+        if (!triggered) reset()
+        return
+      }
+      if (triggered) {
+        const last = qualifying.at(-1)
+        const elapsed = last ? (timestamp - last.timestamp) / 1000 : 0
+        if (startInProgressRef.current && last && elapsed > 0 &&
+          distanceBetweenMeters(last, location) / elapsed <= 12) {
+          qualifying.push(location)
+        }
+        return
+      }
+      if (startInProgressRef.current) {
+        reset()
+        return
+      }
+      setGpsError(null)
+      if (!previous) {
+        previous = location
+        return
+      }
+      const seconds = (timestamp - previous.timestamp) / 1000
+      const derivedSpeed = seconds > 0 ? distanceBetweenMeters(previous, location) / seconds : Infinity
+      if (seconds <= 0 || seconds > 3 || derivedSpeed > 12) {
+        reset()
+        previous = location
+        return
+      }
+      const speed = location.speed !== null && Number.isFinite(location.speed) && location.speed >= 0 && location.speed <= 12
+        ? location.speed
+        : derivedSpeed
+      previous = location
+      if (speed < 500 / autoStartSettings.paceSeconds) {
+        qualifying = []
+        return
+      }
+      qualifying.push(location)
+      if (timestamp - qualifying[0].timestamp >= autoStartSettings.durationSeconds * 1000) {
+        triggered = true
+        void startSession(qualifying)
+      }
+    }
+    const onError = (error: GeolocationPositionError) => {
+      if (!active) return
+      if (!triggered) reset()
+      setGpsError(`GPS error: ${error.message}`)
+    }
+
+    if (gpsSimulatorEnabled) {
+      const timer = watchSimulatedPosition(3 * gpsSimulationMultiplier, onPosition)
+      return () => { active = false; window.clearInterval(timer) }
+    }
+    const geolocation = navigator.geolocation
+    if (!geolocation) return
+    const watchId = geolocation.watchPosition(onPosition, onError, {
+      enableHighAccuracy: true, maximumAge: 0, timeout: 15_000,
+    })
+    return () => { active = false; geolocation.clearWatch(watchId) }
+  }, [autoStartArmed, autoStartSettings, gpsSimulationMultiplier, gpsSimulatorEnabled, startSession])
 
   useEffect(() => {
     if (status !== 'running') return
@@ -836,43 +1163,23 @@ export default function OtwApp() {
     }
 
     if (gpsSimulatorEnabled) {
-      const startedAt = Date.now()
-      const speedMps = 3 * gpsSimulationMultiplier
-      const update = () => {
-        const seconds = (Date.now() - startedAt) / 1000
-        const latitude = 51.5074 + (speedMps * seconds) / 111_320
-        onPosition({
-          coords: {
-            latitude,
-            longitude: -0.1278,
-            accuracy: 5,
-            altitude: null,
-            altitudeAccuracy: null,
-            heading: 0,
-            speed: speedMps,
-            toJSON: () => ({}),
-          },
-          timestamp: Date.now(),
-          toJSON: () => ({}),
-        })
-      }
-      update()
-      const timer = window.setInterval(update, 1000)
+      const timer = watchSimulatedPosition(3 * gpsSimulationMultiplier, onPosition, positionRef.current ?? undefined)
       return () => {
         active = false
         window.clearInterval(timer)
       }
     }
 
-    if (!navigator.geolocation) return
-    const watchId = navigator.geolocation.watchPosition(onPosition, onError, {
+    const geolocation = navigator.geolocation
+    if (!geolocation) return
+    const watchId = geolocation.watchPosition(onPosition, onError, {
       enableHighAccuracy: true,
       maximumAge: 0,
       timeout: 15_000,
     })
     return () => {
       active = false
-      navigator.geolocation.clearWatch(watchId)
+      geolocation.clearWatch(watchId)
     }
   }, [gpsSimulationMultiplier, gpsSimulatorEnabled, status])
 
@@ -980,6 +1287,7 @@ export default function OtwApp() {
 
   useEffect(() => () => {
     audioContextRef.current?.close()
+    if (speechUtteranceRef.current && window.speechSynthesis) window.speechSynthesis.cancel()
   }, [])
 
   const hasWorkoutSession = mode === 'workout' && session?.mode === 'workout' &&
@@ -1026,9 +1334,32 @@ export default function OtwApp() {
     ? raceStartDistance - gpsMetrics.distanceMeters
     : null
   const raceTargetReached = raceRemaining !== null && Math.round(raceRemaining) <= 0
+  useEffect(() => {
+    if (status !== 'running' || statusRef.current !== 'running' || !audioSettings.enabled ||
+      (mode === 'workout' && (currentSegment?.kind !== 'work' || progress.index !== progressRef.current.index))) return
+    const interval = audioSettings.frequency === 'time' ? audioSettings.timeMinutes * 60 : audioSettings.distanceMeters
+    const value = audioSettings.frequency === 'time' ? displayedElapsed : displayedDistance
+    const bucket = Math.floor(value / interval)
+    const segmentIndex = mode === 'workout' ? progress.index : null
+    let schedule = audioScheduleRef.current
+    if (!schedule || schedule.frequency !== audioSettings.frequency || schedule.interval !== interval) {
+      audioScheduleRef.current = { frequency: audioSettings.frequency, interval, bucket, segmentIndex }
+      return
+    }
+    if (schedule.segmentIndex !== segmentIndex) {
+      schedule = { frequency: audioSettings.frequency, interval, bucket: 0, segmentIndex }
+      audioScheduleRef.current = schedule
+    }
+    if (bucket <= schedule.bucket) return
+    audioScheduleRef.current = { ...schedule, bucket }
+    speak(describeAudioProgress(
+      audioSettings, mode, displayedDistance, displayedElapsed, gpsMetrics.speedMps,
+      mode === 'race' ? raceRemaining : remaining, currentSegment,
+    ))
+  }, [audioSettings, currentSegment, displayedDistance, displayedElapsed, gpsMetrics, mode, progress.index, raceRemaining, remaining, speak, status])
   const canChangeMode = canStart && !starting
-  const workIntervalNumber = workoutSegments.slice(0, workoutIndex + 1).filter((segment) => segment.kind === 'work').length
-  const workIntervalCount = workoutSegments.filter((segment) => segment.kind === 'work').length
+  const workIntervalNumber = countWorkIntervals(workoutSegments, workoutIndex + 1)
+  const workIntervalCount = countWorkIntervals(workoutSegments)
   const workoutStatus = currentSegment
     ? currentSegment.kind === 'recovery'
       ? `Recovery, ${workIntervalNumber} of ${workIntervalCount} intervals completed`
@@ -1037,8 +1368,8 @@ export default function OtwApp() {
   const statusLabel = status === 'paused'
     ? workoutStatus ? `Paused - ${workoutStatus}` : 'Paused'
     : workoutStatus ?? (status === 'running' ? 'Recording' : status === 'completed' ? 'Complete' : '')
-  const displayedStatusLabel = gpsSimulatorEnabled && (status === 'running' || status === 'paused')
-    ? `SIMULATION · ${statusLabel}`
+  const displayedStatusLabel = gpsSimulatorEnabled && (status === 'running' || status === 'paused' || autoStartArmed)
+    ? statusLabel ? `SIMULATION · ${statusLabel}` : 'SIMULATION'
     : statusLabel
   const summaryTime = workoutSummary.reduce((total, lap) => total + lap.endElapsedSeconds - lap.startElapsedSeconds, 0)
   const summaryDistance = workoutSummary.reduce((total, lap) => total + lap.endDistanceMeters - lap.startDistanceMeters, 0)
@@ -1066,7 +1397,8 @@ export default function OtwApp() {
       setActivePanel('workout')
       return
     }
-    if (nextMode !== mode) clearSessionDisplay()
+    if (nextMode !== mode || (nextMode === 'race' && status === 'completed')) clearSessionDisplay()
+    setAutoStartBlocked(false)
     if (nextMode !== mode || (nextMode === 'race' && status === 'completed')) {
       setRaceStartDistance(null)
       if (nextMode === 'race') setRaceDistance(savedRaceDistance.value)
@@ -1147,6 +1479,7 @@ export default function OtwApp() {
   return (
     <main className="otw-app">
       <div className="otw-shell">
+        {autoStartArmed && <p className="otw-auto-start-banner" role="status">Auto Start Enabled</p>}
         <header className="otw-topbar">
           <div className="otw-heading">
             <p aria-live="polite">{displayedStatusLabel}</p>
@@ -1264,13 +1597,18 @@ export default function OtwApp() {
         </section>
 
         <div className="otw-notices" aria-live="polite">
-          {gpsUnsupported && status === 'running' && <p>GPS is not supported in this browser.</p>}
+          {gpsUnsupported && (status === 'running' || autoStartArmed) && <p>GPS is not supported in this browser.</p>}
           {gpsError && <p>{gpsError}</p>}
+          {autoStartBlocked && mode === 'race' && status === 'idle' && <p>Auto start is unavailable. Press Start to retry.</p>}
+          {mode === 'race' && status === 'idle' && autoStartSettings.enabled && parseAutoStartPace(autoStartPace) === null && (
+            <p>Auto start is not armed. Enter a valid threshold pace in Settings.</p>
+          )}
           {storageError && <p className="otw-notice-error">Recording storage error: {storageError}</p>}
           {strava.athleteId && strava.message && <p className="otw-notice-error">{strava.message}</p>}
           {savedRaceDistance.error && <p className="otw-notice-error" role="alert">{savedRaceDistance.error}</p>}
           {wakeMessage && <p>{wakeMessage}</p>}
           {audioWarning && <p>{audioWarning}</p>}
+          {speechError && <p className="otw-notice-error">{speechError}</p>}
         </div>
 
         <section className="otw-controls" aria-label="Session controls">
@@ -1444,47 +1782,245 @@ export default function OtwApp() {
 
               {activePanel === 'settings' && (
                 <div className="otw-panel-content">
-                  <h3>Strava</h3>
-                  <p className="otw-note">{strava.connection === null ? 'Connection status unavailable.' : strava.connection.connected ? `Connected${strava.connection.athleteName ? ` as ${strava.connection.athleteName}` : ''}` : 'Not connected'}</p>
-                  <a className="otw-panel-button" href={stravaLoginUrl}>{strava.connection?.connected ? 'Replace Strava connection' : 'Connect Strava'}</a>
-                  {strava.connection?.connected && <button className="otw-panel-button" type="button" onClick={() => void strava.disconnect()}>Disconnect Strava</button>}
-                  {strava.message && <p className="otw-message otw-message-error" role="status">{strava.message}</p>}
-                  <label className="otw-panel-label">
-                    No-catch timeout
-                    <select
-                      value={strokeSettings.timeoutSeconds}
-                      onChange={(event) => saveStrokeSettings({ ...strokeSettings, timeoutSeconds: Number(event.target.value) })}
-                    >
-                      {Array.from({ length: 9 }, (_, index) => index + 2).map((seconds) => (
-                        <option key={seconds} value={seconds}>{seconds} seconds</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="otw-panel-label">
-                    Average last intervals
-                    <select
-                      value={strokeSettings.sampleSize}
-                      onChange={(event) => saveStrokeSettings({ ...strokeSettings, sampleSize: Number(event.target.value) })}
-                    >
-                      {[4, 5, 6].map((size) => <option key={size} value={size}>{size}</option>)}
-                    </select>
-                  </label>
-                  <label className="otw-panel-label">
-                    Slowest expected rate
-                    <select
-                      value={strokeSettings.slowestExpectedSpm}
-                      onChange={(event) => saveStrokeSettings({ ...strokeSettings, slowestExpectedSpm: Number(event.target.value) })}
-                    >
-                      {[16, 17, 18, 19, 20, 21, 22].map((rate) => <option key={rate} value={rate}>{rate} spm</option>)}
-                    </select>
-                  </label>
-                  {timeoutWarning && (
-                    <p className="otw-message" role="status">
-                      Timeout is shorter than 1.5× the slowest expected catch interval ({timeoutWarningThreshold.toFixed(1)} s).
-                    </p>
-                  )}
-                  {settingsError && <p className="otw-message otw-message-error" role="alert">{settingsError}</p>}
-                  <p className="otw-note">Stroke rate averages recent catch intervals and rejects outliers.</p>
+                  <section className="otw-settings-section" aria-labelledby="otw-settings-strava">
+                    <h3 id="otw-settings-strava">Strava</h3>
+                    <p className="otw-note">{strava.connection === null ? 'Connection status unavailable.' : strava.connection.connected ? `Connected${strava.connection.athleteName ? ` as ${strava.connection.athleteName}` : ''}` : 'Not connected'}</p>
+                    <a className="otw-panel-button" href={stravaLoginUrl}>{strava.connection?.connected ? 'Replace Strava connection' : 'Connect Strava'}</a>
+                    {strava.connection?.connected && <button className="otw-panel-button" type="button" onClick={() => void strava.disconnect()}>Disconnect Strava</button>}
+                    {strava.message && <p className="otw-message otw-message-error" role="status">{strava.message}</p>}
+                  </section>
+                  <section className="otw-settings-section" aria-labelledby="otw-settings-auto-start">
+                    <h3 id="otw-settings-auto-start">Race Mode Auto Start</h3>
+                    <label className="otw-panel-label">
+                      <span>
+                        <input
+                          type="checkbox"
+                          checked={autoStartSettings.enabled}
+                          onChange={(event) => saveAutoStartSettings({ ...autoStartSettings, enabled: event.target.checked })}
+                        />{' '}
+                        Enable auto start
+                      </span>
+                    </label>
+                    <label className="otw-panel-label">
+                      Movement duration
+                      <select
+                        value={autoStartSettings.durationSeconds}
+                        onChange={(event) => saveAutoStartSettings({ ...autoStartSettings, durationSeconds: Number(event.target.value) })}
+                      >
+                        {Array.from({ length: 30 }, (_, index) => index + 1).map((seconds) => (
+                          <option key={seconds} value={seconds}>{seconds} seconds</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="otw-panel-label">
+                      Threshold pace (min / 500 m)
+                      <input
+                        type="text"
+                        inputMode="text"
+                        value={autoStartPace}
+                        onChange={(event) => {
+                          const value = event.target.value
+                          setAutoStartPace(value)
+                          const paceSeconds = parseAutoStartPace(value)
+                          if (paceSeconds !== null) saveAutoStartSettings({ ...autoStartSettings, paceSeconds })
+                        }}
+                        aria-invalid={parseAutoStartPace(autoStartPace) === null}
+                      />
+                    </label>
+                    {parseAutoStartPace(autoStartPace) === null && (
+                      <p className="otw-message otw-message-error" role="alert">Enter a pace from 0:42 to 60:00 as m:ss.</p>
+                    )}
+                    {autoStartError && <p className="otw-message otw-message-error" role="alert">{autoStartError}</p>}
+                    <p className="otw-note">Race mode arms automatically when a valid distance is entered. Recording starts after sustained movement and is backdated to the first qualifying GPS reading.</p>
+                  </section>
+                  <section className="otw-settings-section" aria-labelledby="otw-settings-stroke-rate">
+                    <h3 id="otw-settings-stroke-rate">Stroke Rate Counter</h3>
+                    <label className="otw-panel-label">
+                      No-catch timeout
+                      <select
+                        value={strokeSettings.timeoutSeconds}
+                        onChange={(event) => saveStrokeSettings({ ...strokeSettings, timeoutSeconds: Number(event.target.value) })}
+                      >
+                        {Array.from({ length: 9 }, (_, index) => index + 2).map((seconds) => (
+                          <option key={seconds} value={seconds}>{seconds} seconds</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="otw-panel-label">
+                      Average last intervals
+                      <select
+                        value={strokeSettings.sampleSize}
+                        onChange={(event) => saveStrokeSettings({ ...strokeSettings, sampleSize: Number(event.target.value) })}
+                      >
+                        {[4, 5, 6].map((size) => <option key={size} value={size}>{size}</option>)}
+                      </select>
+                    </label>
+                    <label className="otw-panel-label">
+                      Slowest expected rate
+                      <select
+                        value={strokeSettings.slowestExpectedSpm}
+                        onChange={(event) => saveStrokeSettings({ ...strokeSettings, slowestExpectedSpm: Number(event.target.value) })}
+                      >
+                        {[16, 17, 18, 19, 20, 21, 22].map((rate) => <option key={rate} value={rate}>{rate} spm</option>)}
+                      </select>
+                    </label>
+                    {timeoutWarning && (
+                      <p className="otw-message" role="status">
+                        Timeout is shorter than 1.5× the slowest expected catch interval ({timeoutWarningThreshold.toFixed(1)} s).
+                      </p>
+                    )}
+                    {settingsError && <p className="otw-message otw-message-error" role="alert">{settingsError}</p>}
+                    <p className="otw-note">Stroke rate averages recent catch intervals and rejects outliers.</p>
+                  </section>
+                  <section className="otw-settings-section" aria-labelledby="otw-settings-audio">
+                    <h3 id="otw-settings-audio">Audio</h3>
+                    <label className="otw-panel-label">
+                      <span>
+                        <input
+                          type="checkbox"
+                          checked={audioSettings.enabled}
+                          onChange={(event) => {
+                            const enabled = event.target.checked
+                            saveAudioSettings({ ...audioSettings, enabled })
+                            if (enabled) speak('Audio enabled', true, true)
+                          }}
+                        />{' '}
+                        Enable Audio
+                      </span>
+                    </label>
+                    <label className="otw-panel-label">
+                      Announcement frequency
+                      <select
+                        value={audioSettings.frequency}
+                        onChange={(event) => {
+                          const frequency = event.target.value
+                          if (frequency === 'time' || frequency === 'distance') {
+                            saveAudioSettings({ ...audioSettings, frequency })
+                          }
+                        }}
+                      >
+                        <option value="time">Time</option>
+                        <option value="distance">Distance</option>
+                      </select>
+                    </label>
+                    {audioSettings.frequency === 'time' ? (
+                      <label className="otw-panel-label">
+                        Frequency time (minutes)
+                        <input
+                          type="number" min="1" max="1440" step="1" value={audioTimeDraft}
+                          aria-invalid={!/^\d+$/.test(audioTimeDraft) || Number(audioTimeDraft) < 1 || Number(audioTimeDraft) > 1440}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setAudioTimeDraft(value)
+                            const minutes = Number(value)
+                            if (/^\d+$/.test(value) && minutes >= 1 && minutes <= 1440) {
+                              saveAudioSettings({ ...audioSettings, timeMinutes: minutes })
+                            }
+                          }}
+                        />
+                      </label>
+                    ) : (
+                      <label className="otw-panel-label">
+                        Frequency distance (metres)
+                        <input
+                          type="number" min="1" max="100000" step="1" value={audioDistanceDraft}
+                          aria-invalid={!/^\d+$/.test(audioDistanceDraft) || Number(audioDistanceDraft) < 1 || Number(audioDistanceDraft) > 100000}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setAudioDistanceDraft(value)
+                            const meters = Number(value)
+                            if (/^\d+$/.test(value) && meters >= 1 && meters <= 100000) {
+                              saveAudioSettings({ ...audioSettings, distanceMeters: meters })
+                            }
+                          }}
+                        />
+                      </label>
+                    )}
+                    {audioSettings.frequency === 'time' &&
+                      (!/^\d+$/.test(audioTimeDraft) || Number(audioTimeDraft) < 1 || Number(audioTimeDraft) > 1440) && (
+                      <p className="otw-message otw-message-error" role="alert">Enter whole minutes from 1 to 1440. The last valid value remains in use.</p>
+                    )}
+                    {audioSettings.frequency === 'distance' &&
+                      (!/^\d+$/.test(audioDistanceDraft) || Number(audioDistanceDraft) < 1 || Number(audioDistanceDraft) > 100000) && (
+                      <p className="otw-message otw-message-error" role="alert">Enter whole metres from 1 to 100000. The last valid value remains in use.</p>
+                    )}
+                    <label className="otw-panel-label">
+                      Recovery warning (seconds before next interval)
+                      <input
+                        type="number" min="1" max="3600" step="1" value={audioRecoveryDraft}
+                        aria-invalid={!/^\d+$/.test(audioRecoveryDraft) || Number(audioRecoveryDraft) < 1 || Number(audioRecoveryDraft) > 3600}
+                        onChange={(event) => {
+                          const value = event.target.value
+                          setAudioRecoveryDraft(value)
+                          const seconds = Number(value)
+                          if (/^\d+$/.test(value) && seconds >= 1 && seconds <= 3600) {
+                            saveAudioSettings({ ...audioSettings, recoveryWarningSeconds: seconds })
+                          }
+                        }}
+                      />
+                    </label>
+                    {(!/^\d+$/.test(audioRecoveryDraft) || Number(audioRecoveryDraft) < 1 || Number(audioRecoveryDraft) > 3600) && (
+                      <p className="otw-message otw-message-error" role="alert">Enter a recovery warning from 1 to 3600 seconds. The last valid value remains in use.</p>
+                    )}
+                    <label className="otw-panel-label">
+                      <span>
+                        <input
+                          type="checkbox"
+                          checked={audioSettings.stateChanges}
+                          onChange={(event) => saveAudioSettings({ ...audioSettings, stateChanges: event.target.checked })}
+                        />{' '}
+                        Speak state changes
+                      </span>
+                    </label>
+                    <div className="otw-audio-table-wrap">
+                      <table className="otw-audio-table">
+                        <caption>Spoken progress by mode</caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">Metric</th>
+                            <th scope="col">All modes</th>
+                            {AUDIO_MODES.map((audioMode) => <th scope="col" key={audioMode}>{MODE_LABELS[audioMode]}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {AUDIO_METRICS.map(({ key, label }) => {
+                            const applicable = AUDIO_MODES.filter((audioMode) => key !== 'remaining' || audioMode !== 'just-row')
+                            const selected = applicable.filter((audioMode) => audioSettings.metrics[key][audioMode]).length
+                            return (
+                              <tr key={key}>
+                                <th scope="row">{label}</th>
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`${label} All modes`}
+                                    checked={selected === applicable.length}
+                                    ref={(element) => { if (element) element.indeterminate = selected > 0 && selected < applicable.length }}
+                                    onChange={(event) => setAudioMetric(key, applicable, event.target.checked)}
+                                  />
+                                </td>
+                                {AUDIO_MODES.map((audioMode) => (
+                                  <td key={audioMode}>
+                                    {key === 'remaining' && audioMode === 'just-row' ? '—' : (
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`${label} ${MODE_LABELS[audioMode]}`}
+                                        checked={audioSettings.metrics[key][audioMode]}
+                                        onChange={(event) => setAudioMetric(key, [audioMode], event.target.checked)}
+                                      />
+                                    )}
+                                  </td>
+                                ))}
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <button className="otw-panel-button" type="button" disabled={!audioSettings.enabled} onClick={() => speak('Audio test', true)}>Test Audio</button>
+                    <p className="otw-note">Frequency uses session totals in Just Row and Race, and restarts for each work interval. Time-based recoveries are announced at the start and before the next interval. Speech availability and playback depend on the device and browser.</p>
+                    {audioSettingsError && <p className="otw-message otw-message-error" role="alert">{audioSettingsError}</p>}
+                    {speechError && <p className="otw-message otw-message-error" role="alert">{speechError}</p>}
+                  </section>
                 </div>
               )}
 

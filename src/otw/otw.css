@@ -39,6 +39,18 @@ body.otw-document #root {
   margin: 0 auto;
 }
 
+.otw-auto-start-banner {
+  margin: 0;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.5rem;
+  color: #fff;
+  background: #00664f;
+  font-size: 1.1rem;
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: center;
+}
+
 .otw-topbar,
 .otw-heading,
 .otw-dialog-header {
@@ -247,6 +259,11 @@ body.otw-document #root {
     gap: 0.35rem;
   }
 
+  .otw-auto-start-banner {
+    padding-block: 0.25rem;
+    font-size: 1rem;
+  }
+
   .otw-topbar {
     min-height: 2.3rem;
   }
@@ -420,6 +437,58 @@ body.otw-document #root {
 .otw-panel-content {
   display: grid;
   gap: 0.8rem;
+}
+
+.otw-settings-section {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+  padding: 0.9rem;
+  border: 1px solid var(--otw-line);
+  border-radius: 0.65rem;
+  background: #f5f9f8;
+}
+
+.otw-settings-section h3 {
+  margin: 0;
+  color: var(--otw-ink);
+  font-size: 1.1rem;
+}
+
+.otw-settings-section select {
+  box-sizing: border-box;
+}
+
+.otw-audio-table-wrap {
+  overflow-x: auto;
+}
+
+.otw-audio-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.otw-audio-table caption {
+  margin-bottom: 0.4rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.otw-audio-table th,
+.otw-audio-table td {
+  padding: 0.45rem 0.3rem;
+  border: 1px solid var(--otw-line);
+  text-align: center;
+}
+
+.otw-audio-table th[scope='row'] {
+  text-align: left;
+}
+
+.otw-audio-table input {
+  width: 1.2rem;
+  height: 1.2rem;
 }
 
 .otw-workout-table {

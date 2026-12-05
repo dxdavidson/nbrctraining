@@ -341,12 +341,13 @@ describe('Pm5WorkoutSender', () => {
     expect(screen.getByText(/targetEncoding: pace conversion from watts \(PM_SET_TARGETPACETIME\)/i)).toBeInTheDocument()
   })
 
-  it('adds the screen command to the 10th interval and the final ramp interval', async () => {
+  it('adds the screen command to the 10th and final ramp interval', async () => {
     window.localStorage.removeItem('nbrctraining.estimated2kTimeSeconds')
-    const rampIntervals: Interval[] = Array.from({ length: 12 }, (_, index) => ({
+    const rampIntervals: Interval[] = Array.from({ length: 10 }, (_, index) => ({
       ...intervals[0],
       id: `ramp-${index + 1}`,
       interval_order: index + 1,
+      repeat_count: 1,
       work_kind: 'time',
       work_value: 60,
       recovery_kind: null,
@@ -375,34 +376,46 @@ describe('Pm5WorkoutSender', () => {
     expect(targetBufferMeta.at(-1)?.screenCalls).toBe(1)
   })
 
-  it('caps variable-interval workouts at 10 intervals for the PM5', async () => {
-    const longIntervals: Interval[] = Array.from({ length: 12 }, (_, index) => ({
-      ...intervals[0],
-      id: `long-${index + 1}`,
-      interval_order: index + 1,
-      work_kind: 'time',
-      work_value: 120,
-      recovery_kind: null,
-      recovery_value: null,
-      target_mode: 'two_k_pace_offset_seconds',
-      target_value: 5,
-    }))
-
+  it('blocks workouts with more than 10 repeated intervals and any pace target', async () => {
+    window.history.pushState({}, '', '/')
+    const longIntervals: Interval[] = [
+      { ...intervals[0], repeat_count: 10, target_mode: null, target_value: null },
+      { ...intervals[0], id: 'targeted', interval_order: 2, repeat_count: 1 },
+    ]
     const user = userEvent.setup()
-    render(<Pm5WorkoutSender workout={workout} intervals={longIntervals} />)
+    const { rerender } = render(<Pm5WorkoutSender workout={workout} intervals={longIntervals} />)
     await user.click(screen.getByRole('button', { name: /connect pm5/i }))
-    await user.click(screen.getByRole('button', { name: /^Send workout to PM5$/i }))
+
+    const sendButton = screen.getByRole('button', { name: /^Send workout to PM5$/i })
+    expect(sendButton).toBeDisabled()
+    expect(sendButton).toHaveAccessibleDescription(/11 intervals including repeats.*limited to 10 intervals/i)
+    await user.click(sendButton)
 
     const pm5Monitor = (window as typeof window & { ergometer?: any }).ergometer.PerformanceMonitorBle
     const instance = new pm5Monitor()
+    expect(instance.newCsafeBuffer).not.toHaveBeenCalled()
+
+    rerender(<Pm5WorkoutSender workout={workout} intervals={[{ ...longIntervals[0], repeat_count: 9 }, longIntervals[1]]} />)
+    expect(sendButton).toBeEnabled()
+    expect(screen.queryByText(/11 intervals including repeats/i)).not.toBeInTheDocument()
+    await user.click(sendButton)
+
     const setupCalls = instance.newCsafeBuffer.mock.results
       .map((result: any) => result.value)
       .filter((buffer: any) => buffer.setWorkoutIntervalCount.mock.calls.length > 0)
       .map((buffer: any) => buffer.setWorkoutIntervalCount.mock.calls[0][0].value)
-
-    expect(setupCalls.some((value: number) => value >= 10)).toBe(false)
-    expect(setupCalls.length).toBeLessThanOrEqual(10)
     expect(setupCalls).toHaveLength(10)
+  })
+
+  it('blocks a multi-stage ramp exceeding 10 intervals because watts are converted to pace', async () => {
+    window.localStorage.removeItem('nbrctraining.estimated2kTimeSeconds')
+    const rampIntervals = [{ ...intervals[0], repeat_count: 11, target_mode: 'watts', target_value: 145 }]
+    const user = userEvent.setup()
+    render(<Pm5WorkoutSender workout={workout} intervals={rampIntervals} requireEstimated2k={false} sendButtonLabel="Send ramp test to PM5" />)
+    await user.click(screen.getByRole('button', { name: /connect pm5/i }))
+
+    expect(screen.getByRole('button', { name: /send ramp test to pm5/i })).toBeDisabled()
+    expect(screen.getByText(/11 intervals including repeats.*limited to 10 intervals/i)).toBeInTheDocument()
   })
 
   it('sends more than 10 variable intervals when none has a pace target', async () => {
@@ -422,6 +435,8 @@ describe('Pm5WorkoutSender', () => {
     const user = userEvent.setup()
     render(<Pm5WorkoutSender workout={workout} intervals={targetlessIntervals} />)
     await user.click(screen.getByRole('button', { name: /connect pm5/i }))
+    expect(screen.getByRole('button', { name: /^Send workout to PM5$/i })).toBeEnabled()
+    expect(screen.queryByText(/limited to 10 intervals/i)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Send workout to PM5$/i }))
 
     const pm5Monitor = (window as typeof window & { ergometer?: any }).ergometer.PerformanceMonitorBle

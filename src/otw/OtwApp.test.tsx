@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OtwWorkout } from '../api'
+import { DEFAULT_AUDIO_SETTINGS } from './audio'
 import type { CachedOtwWorkout, OtwSession } from './sessionStore'
 
 const mocks = vi.hoisted(() => ({
@@ -65,6 +66,19 @@ import OtwApp from './OtwApp'
 
 const originalGeolocation = Object.getOwnPropertyDescriptor(navigator, 'geolocation')
 
+function mockSpeech() {
+  class Utterance {
+    text: string
+    onend: (() => void) | null = null
+    onerror: ((event: { error: string }) => void) | null = null
+    constructor(text: string) { this.text = text }
+  }
+  const synthesis = { speak: vi.fn<(utterance: Utterance) => void>(), cancel: vi.fn(), speaking: false, pending: false }
+  vi.stubGlobal('SpeechSynthesisUtterance', Utterance)
+  vi.stubGlobal('speechSynthesis', synthesis)
+  return synthesis
+}
+
 function workout(
   id: string,
   blockCode: string,
@@ -72,6 +86,8 @@ function workout(
   kind: 'time' | 'distance',
   value: number,
   repeats = 2,
+  recoveryValue = 2,
+  recoveryKind: 'time' | 'distance' = 'time',
 ): OtwWorkout {
   return {
     id,
@@ -88,8 +104,8 @@ function workout(
       repeat_count: repeats,
       work_kind: kind,
       work_value: value,
-      recovery_kind: 'time',
-      recovery_value: 2,
+      recovery_kind: recoveryKind,
+      recovery_value: recoveryValue,
       spm: null,
       target_mode: null,
       target_value: null,
@@ -110,6 +126,7 @@ describe('OtwApp', () => {
     if (originalGeolocation) Object.defineProperty(navigator, 'geolocation', originalGeolocation)
     else Reflect.deleteProperty(navigator, 'geolocation')
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('finishes a paused session without downloading FIT and starts a new session', async () => {
@@ -433,8 +450,10 @@ describe('OtwApp', () => {
     const input = screen.getByRole('spinbutton', { name: 'Race distance (meters)' })
     expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
     await user.type(input, '5')
+    expect(screen.getByText('Auto Start Enabled')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled())
+    expect(screen.queryByText('Auto Start Enabled')).not.toBeInTheDocument()
     expect(onPosition).toBeDefined()
 
     const sendPosition = (meters: number, timestamp: number) => {
@@ -562,6 +581,520 @@ describe('OtwApp', () => {
     await user.click(screen.getByRole('button', { name: 'Pause' }))
     await user.click(screen.getByRole('button', { name: 'Finish' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Race distance could not be saved: Storage unavailable')
+  })
+
+  it('groups settings into named sections', async () => {
+    const user = userEvent.setup()
+    render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+
+    expect(within(screen.getByRole('region', { name: 'Strava' })).getByRole('link', { name: 'Connect Strava' })).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Race Mode Auto Start' })).getByRole('checkbox', { name: 'Enable auto start' })).toBeInTheDocument()
+    const strokeSection = within(screen.getByRole('region', { name: 'Stroke Rate Counter' }))
+    expect(strokeSection.getByRole('combobox', { name: 'No-catch timeout' })).toBeInTheDocument()
+    expect(strokeSection.getByRole('combobox', { name: 'Average last intervals' })).toBeInTheDocument()
+    expect(strokeSection.getByRole('combobox', { name: 'Slowest expected rate' })).toBeInTheDocument()
+  })
+
+  it('saves audio frequency and per-mode settings, including all applicable modes', async () => {
+    const speech = mockSpeech()
+    const user = userEvent.setup()
+    const { unmount } = render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const audio = within(screen.getByRole('region', { name: 'Audio' }))
+    expect(audio.getByRole('checkbox', { name: 'Enable Audio' })).not.toBeChecked()
+    expect(audio.getByRole('combobox', { name: 'Announcement frequency' })).toHaveValue('distance')
+    expect(audio.getByRole('spinbutton', { name: 'Frequency distance (metres)' })).toHaveValue(250)
+    expect(audio.getByRole('spinbutton', { name: 'Recovery warning (seconds before next interval)' })).toHaveValue(10)
+    expect(audio.queryByRole('spinbutton', { name: 'Frequency time (minutes)' })).not.toBeInTheDocument()
+    expect(audio.queryByRole('checkbox', { name: 'Remaining Just Row' })).not.toBeInTheDocument()
+    await user.click(audio.getByRole('checkbox', { name: 'Enable Audio' }))
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Audio enabled')
+    fireEvent.change(audio.getByRole('spinbutton', { name: 'Frequency distance (metres)' }), { target: { value: '100' } })
+    await user.selectOptions(audio.getByRole('combobox', { name: 'Announcement frequency' }), 'time')
+    expect(audio.getByRole('spinbutton', { name: 'Frequency time (minutes)' })).toHaveValue(2)
+    expect(audio.queryByRole('spinbutton', { name: 'Frequency distance (metres)' })).not.toBeInTheDocument()
+    fireEvent.change(audio.getByRole('spinbutton', { name: 'Frequency time (minutes)' }), { target: { value: '3' } })
+    await user.selectOptions(audio.getByRole('combobox', { name: 'Announcement frequency' }), 'distance')
+    expect(audio.getByRole('spinbutton', { name: 'Frequency distance (metres)' })).toHaveValue(100)
+    await user.click(audio.getByRole('checkbox', { name: 'Distance Race' }))
+    expect(audio.getByRole('checkbox', { name: 'Distance All modes' })).toBePartiallyChecked()
+    await user.click(audio.getByRole('checkbox', { name: 'Distance All modes' }))
+    expect(audio.getByRole('checkbox', { name: 'Distance Race' })).toBeChecked()
+    await user.click(audio.getByRole('checkbox', { name: 'Pace Race' }))
+    await user.click(audio.getByRole('checkbox', { name: 'Remaining All modes' }))
+    expect(audio.getByRole('checkbox', { name: 'Remaining Race' })).not.toBeChecked()
+    expect(audio.getByRole('checkbox', { name: 'Remaining Intervals' })).not.toBeChecked()
+    await user.click(audio.getByRole('checkbox', { name: 'Speak state changes' }))
+    fireEvent.change(audio.getByRole('spinbutton', { name: 'Recovery warning (seconds before next interval)' }), { target: { value: '6' } })
+    await user.selectOptions(audio.getByRole('combobox', { name: 'Announcement frequency' }), 'time')
+    unmount()
+
+    render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const restored = within(screen.getByRole('region', { name: 'Audio' }))
+    expect(restored.getByRole('checkbox', { name: 'Enable Audio' })).toBeChecked()
+    expect(restored.getByRole('combobox', { name: 'Announcement frequency' })).toHaveValue('time')
+    expect(restored.getByRole('spinbutton', { name: 'Frequency time (minutes)' })).toHaveValue(3)
+    expect(restored.getByRole('checkbox', { name: 'Pace Race' })).not.toBeChecked()
+    expect(restored.getByRole('checkbox', { name: 'Pace Just Row' })).toBeChecked()
+    await user.selectOptions(restored.getByRole('combobox', { name: 'Announcement frequency' }), 'distance')
+    expect(restored.getByRole('spinbutton', { name: 'Frequency distance (metres)' })).toHaveValue(100)
+    expect(restored.getByRole('checkbox', { name: 'Remaining Race' })).not.toBeChecked()
+    expect(restored.getByRole('checkbox', { name: 'Speak state changes' })).not.toBeChecked()
+    expect(restored.getByRole('spinbutton', { name: 'Recovery warning (seconds before next interval)' })).toHaveValue(6)
+  })
+
+  it('only shows validation errors for the selected audio frequency', async () => {
+    const user = userEvent.setup()
+    render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const audio = within(screen.getByRole('region', { name: 'Audio' }))
+    await user.selectOptions(audio.getByRole('combobox', { name: 'Announcement frequency' }), 'time')
+    fireEvent.change(audio.getByRole('spinbutton', { name: 'Frequency time (minutes)' }), { target: { value: '' } })
+    expect(audio.getByRole('alert')).toHaveTextContent('Enter whole minutes')
+    await user.selectOptions(audio.getByRole('combobox', { name: 'Announcement frequency' }), 'distance')
+    expect(audio.queryByRole('alert')).not.toBeInTheDocument()
+    expect(audio.getByRole('spinbutton', { name: 'Frequency distance (metres)' })).toHaveValue(250)
+    await user.selectOptions(audio.getByRole('combobox', { name: 'Announcement frequency' }), 'time')
+    expect(audio.getByRole('alert')).toHaveTextContent('Enter whole minutes')
+  })
+
+  it('reports when audio settings cannot be saved on the device', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable') })
+    render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const audio = within(screen.getByRole('region', { name: 'Audio' }))
+    await user.selectOptions(audio.getByRole('combobox', { name: 'Announcement frequency' }), 'time')
+    expect(audio.getByRole('alert')).toHaveTextContent('Audio settings could not be saved: Storage unavailable')
+  })
+
+  it('preserves older saved audio preferences while adding the recovery warning default', async () => {
+    const user = userEvent.setup()
+    const { recoveryWarningSeconds, ...legacySettings } = DEFAULT_AUDIO_SETTINGS
+    expect(recoveryWarningSeconds).toBe(10)
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...legacySettings, enabled: true, frequency: 'time', timeMinutes: 7, stateChanges: false,
+    }))
+    render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const audio = within(screen.getByRole('region', { name: 'Audio' }))
+    expect(audio.getByRole('checkbox', { name: 'Enable Audio' })).toBeChecked()
+    expect(audio.getByRole('combobox', { name: 'Announcement frequency' })).toHaveValue('time')
+    expect(audio.getByRole('spinbutton', { name: 'Frequency time (minutes)' })).toHaveValue(7)
+    expect(audio.getByRole('checkbox', { name: 'Speak state changes' })).not.toBeChecked()
+    expect(audio.getByRole('spinbutton', { name: 'Recovery warning (seconds before next interval)' })).toHaveValue(10)
+    expect(audio.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('announces active time and state changes without counting paused time', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true, frequency: 'time', timeMinutes: 1,
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    expect(speech.speak.mock.calls.map(([utterance]) => utterance.text)).toEqual(['Started'])
+    await act(async () => { await vi.advanceTimersByTimeAsync(59000) })
+    expect(speech.speak).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toContain('Elapsed time 1 minute')
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).not.toContain('Remaining')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause' })) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Paused')
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Paused')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Resumed')
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toContain('Elapsed time 2 minutes')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Finish' })) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Finished')
+  })
+
+  it('announces selected race metrics at distance thresholds and skips state changes when disabled', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    window.localStorage.setItem('nbrctraining.otw.raceDistance', '100')
+    window.localStorage.setItem('nbrctraining.otw.raceAutoStart', JSON.stringify({
+      enabled: false, durationSeconds: 5, paceSeconds: 195,
+    }))
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true, frequency: 'distance', distanceMeters: 10, stateChanges: false,
+      metrics: {
+        ...DEFAULT_AUDIO_SETTINGS.metrics,
+        elapsed: { 'just-row': false, race: false, workout: false },
+        pace: { 'just-row': false, race: false, workout: false },
+        averagePace: { 'just-row': false, race: false, workout: false },
+      },
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'GPS simulator' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use simulated GPS' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Race' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    expect(speech.speak).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(speech.speak).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Distance 12 metres. Remaining 88 metres')
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Distance 21 metres. Remaining 79 metres')
+    speech.speaking = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(speech.speak).toHaveBeenCalledTimes(2)
+    speech.speaking = false
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Distance 42 metres. Remaining 58 metres')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause' })) })
+    expect(speech.speak).toHaveBeenCalledTimes(3)
+  })
+
+  it('restarts distance announcements for each work interval and only speaks recovery updates', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    mocks.fetchOtwWorkouts.mockResolvedValueOnce([workout('time-audio', 'TIME', 'Audio intervals', 'time', 65, 2, 20)])
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true, frequency: 'distance', distanceMeters: 100, stateChanges: false,
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'GPS simulator' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use simulated GPS' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Audio intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load Workout' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(33000) })
+    expect(speech.speak).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toContain('Distance 102 metres')
+    await act(async () => { await vi.advanceTimersByTimeAsync(31000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Completed interval 1 of 2, recover for 20 seconds')
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Interval 2 starts in 10 seconds')
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(speech.speak.mock.calls).toHaveLength(3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(32000) })
+    expect(speech.speak.mock.calls).toHaveLength(3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toContain('Distance 102 metres')
+    expect(speech.speak.mock.calls).toHaveLength(4)
+  })
+
+  it('restarts time frequency per work interval and pauses the recovery countdown', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    mocks.fetchOtwWorkouts.mockResolvedValueOnce([workout('time-audio', 'TIME', 'Audio intervals', 'time', 70, 2, 20)])
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true, frequency: 'time', timeMinutes: 1, stateChanges: false,
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Audio intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load Workout' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toContain('Elapsed time 1 minute')
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Completed interval 1 of 2, recover for 20 seconds')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+    expect(speech.speak.mock.calls).toHaveLength(2)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Interval 2 starts in 10 seconds')
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(59000) })
+    expect(speech.speak.mock.calls).toHaveLength(3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toContain('Elapsed time 1 minute')
+    expect(speech.speak.mock.calls).toHaveLength(4)
+  })
+
+  it('announces distance recoveries in metres without predicting seconds', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    mocks.fetchOtwWorkouts.mockResolvedValueOnce([workout('distance-audio', 'TIME', 'Distance recovery', 'time', 5, 2, 30, 'distance')])
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true, distanceMeters: 10, stateChanges: false,
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'GPS simulator' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use simulated GPS' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Distance recovery' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load Workout' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Completed interval 1 of 2, recover for 30 metres')
+    const calls = speech.speak.mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000) })
+    expect(speech.speak.mock.calls).toHaveLength(calls)
+  })
+
+  it('uses the configured recovery warning', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    mocks.fetchOtwWorkouts.mockResolvedValueOnce([workout('time-audio', 'TIME', 'Audio intervals', 'time', 5, 2, 12)])
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true, recoveryWarningSeconds: 6, stateChanges: false,
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Audio intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load Workout' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Completed interval 1 of 2, recover for 12 seconds')
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Interval 2 starts in 6 seconds')
+    expect(speech.speak.mock.calls).toHaveLength(2)
+  })
+
+  it('numbers recovery announcements across mixed and repeated work intervals', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    const mixed = workout('mixed-audio', 'TIME', 'Mixed audio', 'distance', 9, 1, 0)
+    const first = mixed.intervals[0]
+    mixed.intervals = [
+      { ...first, recovery_kind: null, recovery_value: null },
+      { ...first, id: 'repeated', interval_order: 2, work_kind: 'time', work_value: 4, repeat_count: 2, recovery_kind: 'time', recovery_value: 12 },
+      { ...first, id: 'last', interval_order: 3, work_kind: 'time', work_value: 4, recovery_kind: null, recovery_value: null },
+    ]
+    mocks.fetchOtwWorkouts.mockResolvedValueOnce([mixed])
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true, stateChanges: false,
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'GPS simulator' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use simulated GPS' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mixed audio' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load Workout' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(8250) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Completed interval 2 of 4, recover for 12 seconds')
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Interval 3 starts in 10 seconds')
+    await act(async () => { await vi.advanceTimersByTimeAsync(14000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Completed interval 3 of 4, recover for 12 seconds')
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Interval 4 starts in 10 seconds')
+  })
+
+  it('does not repeat the countdown when recovery is shorter than the warning', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    mocks.fetchOtwWorkouts.mockResolvedValueOnce([workout('time-audio', 'TIME', 'Short recovery', 'time', 5, 2, 6)])
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true, stateChanges: false,
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Intervals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Short recovery' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load Workout' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Completed interval 1 of 2, recover for 6 seconds')
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+    expect(speech.speak.mock.calls).toHaveLength(1)
+  })
+
+  it('reports speech support and playback failures', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('speechSynthesis', undefined)
+    render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const audio = within(screen.getByRole('region', { name: 'Audio' }))
+    await user.click(audio.getByRole('checkbox', { name: 'Enable Audio' }))
+    expect(audio.getByRole('alert')).toHaveTextContent('Speech is not supported')
+    const speech = mockSpeech()
+    await user.click(audio.getByRole('button', { name: 'Test Audio' }))
+    act(() => speech.speak.mock.calls.at(-1)?.[0].onerror?.({ error: 'not-allowed' }))
+    expect(audio.getByRole('alert')).toHaveTextContent('not-allowed')
+  })
+
+  it('persists race auto start preferences on the device', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('checkbox', { name: 'Enable auto start' })).toBeChecked()
+    expect(screen.getByRole('combobox', { name: 'Movement duration' })).toHaveValue('5')
+    expect(screen.getByRole('textbox', { name: 'Threshold pace (min / 500 m)' })).toHaveValue('3:15')
+    await user.click(screen.getByRole('checkbox', { name: 'Enable auto start' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Movement duration' }), '7')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Threshold pace (min / 500 m)' }), { target: { value: '4:20' } })
+    expect(JSON.parse(window.localStorage.getItem('nbrctraining.otw.raceAutoStart') ?? '{}')).toEqual({
+      enabled: false, durationSeconds: 7, paceSeconds: 260,
+    })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Threshold pace (min / 500 m)' }), { target: { value: '4:99' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a pace')
+    expect(JSON.parse(window.localStorage.getItem('nbrctraining.otw.raceAutoStart') ?? '{}').paceSeconds).toBe(260)
+    unmount()
+    render(<OtwApp />)
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('checkbox', { name: 'Enable auto start' })).not.toBeChecked()
+    expect(screen.getByRole('combobox', { name: 'Movement duration' })).toHaveValue('7')
+    expect(screen.getByRole('textbox', { name: 'Threshold pace (min / 500 m)' })).toHaveValue('4:20')
+  })
+
+  it('auto starts only after sustained qualifying GPS movement and backdates the track', async () => {
+    vi.useFakeTimers()
+    const speech = mockSpeech()
+    window.localStorage.setItem('nbrctraining.otw.raceDistance', '100')
+    window.localStorage.setItem('nbrctraining.otw.audioSettings', JSON.stringify({
+      ...DEFAULT_AUDIO_SETTINGS, enabled: true,
+    }))
+    let onPosition: PositionCallback | undefined
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        watchPosition: (callback: PositionCallback) => { onPosition = callback; return 1 },
+        clearWatch: vi.fn(),
+      },
+    })
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Race' }))
+    expect(screen.getByText('Auto Start Enabled')).toBeVisible()
+    let meters = 0
+    const send = async (speed: number, accuracy = 4) => {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      meters += speed
+      act(() => onPosition?.({
+        coords: {
+          latitude: 51 + meters / 111_195, longitude: 0, accuracy, speed,
+          heading: null, altitude: null, altitudeAccuracy: null, toJSON: () => ({}),
+        },
+        timestamp: Date.now(),
+        toJSON: () => ({}),
+      }))
+    }
+    await send(3)
+    await send(3)
+    await send(3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    await send(3)
+    expect(mocks.createOtwSession).not.toHaveBeenCalled()
+    await send(2)
+    await send(3)
+    await send(3, 30)
+    await send(3)
+    await send(3)
+    const firstQualifying = Date.now()
+    for (let i = 0; i < 4; i += 1) await send(3)
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    expect(mocks.createOtwSession).not.toHaveBeenCalled()
+    await send(3)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Started')
+    expect(screen.queryByText('Auto Start Enabled')).not.toBeInTheDocument()
+    expect(screen.getByText('Elapsed Time').parentElement?.querySelector('strong')).toHaveTextContent('00:00:05')
+    expect(screen.getByText('Remaining').parentElement?.querySelector('strong')).toHaveTextContent('85 m')
+    expect(mocks.saveOtwSession).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'race', startedAt: new Date(firstQualifying).toISOString(),
+    }))
+    expect(mocks.appendOtwRecord).toHaveBeenCalledWith('session-1', 0, expect.objectContaining({
+      timestamp: firstQualifying, latitude: expect.any(Number), distanceMeters: 0,
+    }))
+    expect(mocks.appendOtwRecord).toHaveBeenCalledWith('session-1', 5, expect.objectContaining({
+      elapsedSeconds: 5, distanceMeters: expect.any(Number),
+    }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Finish' })) })
+    expect(speech.speak.mock.calls.at(-1)?.[0].text).toBe('Finished')
+    expect(screen.queryByText('Auto Start Enabled')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Race' }))
+    expect(screen.getByText('Auto Start Enabled')).toBeVisible()
+  })
+
+  it('respects disabled and customised auto start settings with the GPS simulator', async () => {
+    vi.useFakeTimers()
+    window.localStorage.setItem('nbrctraining.otw.raceDistance', '500')
+    window.localStorage.setItem('nbrctraining.otw.raceAutoStart', JSON.stringify({
+      enabled: false, durationSeconds: 7, paceSeconds: 150,
+    }))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'GPS simulator' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use simulated GPS' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Race' }))
+    expect(screen.queryByText('Auto Start Enabled')).not.toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(mocks.createOtwSession).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Enable auto start' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByText('Auto Start Enabled')).toBeVisible()
+    expect(screen.getByText('SIMULATION')).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(mocks.createOtwSession).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'GPS simulator' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Simulated speed' }), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000) })
+    expect(mocks.createOtwSession).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(screen.getByText('SIMULATION · Recording')).toBeInTheDocument()
+    expect(screen.queryByText('Auto Start Enabled')).not.toBeInTheDocument()
+    expect(screen.getByText('Elapsed Time').parentElement?.querySelector('strong')).toHaveTextContent('00:00:07')
+    expect(screen.getByText('Remaining').parentElement?.querySelector('strong')).toHaveTextContent('458 m')
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(screen.getByText('Remaining').parentElement?.querySelector('strong')).toHaveTextContent('452 m')
+  })
+
+  it('surfaces auto start storage failures without repeatedly creating sessions', async () => {
+    vi.useFakeTimers()
+    window.localStorage.setItem('nbrctraining.otw.raceDistance', '500')
+    mocks.saveOtwSession.mockRejectedValueOnce(new Error('Storage unavailable'))
+    render(<OtwApp />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'GPS simulator' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use simulated GPS' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Race' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(screen.getByText('Recording storage error: Storage unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Auto start is unavailable. Press Start to retry.')).toBeInTheDocument()
+    expect(mocks.createOtwSession).toHaveBeenCalledTimes(1)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start' })) })
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
   })
 
   it('locks mode selection while the session is starting', async () => {
@@ -953,9 +1486,9 @@ describe('OtwApp', () => {
       timestamp: Date.now(),
       toJSON: () => ({}),
     }))
-    position(watchers[0], 0)
+    position(watchers[1], 0)
     await act(async () => { vi.advanceTimersByTime(1000) })
-    position(watchers[0], 6)
+    position(watchers[1], 6)
     expect(screen.getByText('94 m')).toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause' })) })
     expect(screen.getByText('Paused')).toBeInTheDocument()
@@ -963,17 +1496,17 @@ describe('OtwApp', () => {
     expect(screen.getByRole('button', { name: 'Race' })).toBeDisabled()
     const writesAtPause = mocks.appendOtwRecord.mock.calls.length
     await act(async () => { vi.advanceTimersByTime(10000) })
-    position(watchers[0], 100)
+    position(watchers[1], 100)
     expect(screen.getByText('94 m')).toBeInTheDocument()
     expect(screen.getByText('Elapsed Time').parentElement?.querySelector('strong')).toHaveTextContent('00:00:01')
     expect(mocks.appendOtwRecord).toHaveBeenCalledTimes(writesAtPause)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })) })
-    expect(watchers).toHaveLength(2)
-    position(watchers[0], 100)
+    expect(watchers).toHaveLength(3)
     position(watchers[1], 100)
+    position(watchers[2], 100)
     expect(screen.getByText('94 m')).toBeInTheDocument()
     await act(async () => { vi.advanceTimersByTime(1000) })
-    position(watchers[1], 106)
+    position(watchers[2], 106)
     expect(screen.getByText('88 m')).toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause' })) })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Finish' })) })
