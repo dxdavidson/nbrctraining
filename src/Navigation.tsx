@@ -66,6 +66,9 @@ export default function Navigation({ routePath }: NavigationProps) {
         <details className="admin-navigation" open={isAdminRoute}>
           <summary className={isAdminRoute ? 'is-active' : undefined}>Admin</summary>
           <div className="admin-navigation-menu">
+            <a className={routePath === '/admin/plans' ? 'is-active' : undefined} href={appPath('admin/plans')}>
+              Plans and Blocks
+            </a>
             <a className={routePath === '/admin/import' ? 'is-active' : undefined} href={appPath('admin/import')}>
               Import Workouts
             </a>

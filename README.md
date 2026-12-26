@@ -98,6 +98,8 @@ The display uses Screen Wake Lock when available and a muted-video fallback othe
 
 The importer is available from **Admin → Import Workouts** at `/admin/import`. Configure a long random `IMPORT_TOKEN` in the server environment before using it; the import API rejects requests without that token.
 
+Use **Admin → Plans and Blocks** at `/admin/plans` to create, edit, publish, and delete plans and blocks, including unpublished records. Enter the same import token to load and manage them. Deleting a plan also deletes its blocks, workouts, and intervals; deleting a block deletes its workouts and intervals.
+
 The importer accepts the flat CSV format stored in `data/imports/workouts/`, with one row per interval and repeated workout columns. Plans and blocks must already exist, identified by `plan_code` and `block_code`. The server creates each workout and then its intervals in one PostgreSQL transaction.
 
 Successful imports are shown in the **Imported workouts** section of the admin page. This log is held in browser memory only; it is cleared when the page is refreshed or closed. Dry runs are not recorded.

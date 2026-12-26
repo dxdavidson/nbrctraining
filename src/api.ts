@@ -16,6 +16,13 @@ export interface Block {
   start_date: string | null
 }
 
+export interface AdminBlock extends Block {
+  published: boolean
+}
+
+export type PlanInput = Omit<Plan, 'id'>
+export type BlockInput = Omit<AdminBlock, 'id'>
+
 export interface Workout {
   id: string
   block_id: string
@@ -55,6 +62,19 @@ export interface OtwWorkout {
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4000'
+
+export async function adminRequest<T>(path: string, token: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}/api/admin${path}`, {
+    ...options,
+    headers: { ...options.headers, 'X-Import-Token': token },
+  })
+  if (!response.ok) {
+    const body = await response.json() as { error?: string }
+    throw new Error(body.error ?? `Admin request failed (${response.status}).`)
+  }
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
 
 export type StravaConnection = { connected: false } | { connected: true; athleteId: string; athleteName: string | null }
 export interface StravaUpload {

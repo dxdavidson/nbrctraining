@@ -13,6 +13,7 @@ describe('Navigation', () => {
     expect(screen.getByRole('link', { name: 'Rowing Machine' })).toHaveAttribute('href', '/technique/rowing-machine')
     expect(screen.getByRole('link', { name: 'On The Water' })).toHaveAttribute('href', '/technique/on-the-water')
     expect(screen.getByRole('link', { name: 'Import Workouts' })).toHaveAttribute('href', '/admin/import')
+    expect(screen.getByRole('link', { name: 'Plans and Blocks' })).toHaveAttribute('href', '/admin/plans')
   })
 
   it('marks the active route and expands the admin menu for admin pages', () => {

@@ -1,0 +1,35 @@
+.admin-plans section,
+.admin-plans form + form,
+.admin-plans section + form {
+  margin-top: 2rem;
+}
+
+.admin-plans input:not([type='checkbox']),
+.admin-plans select,
+.admin-plans textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-h);
+  font: inherit;
+}
+
+.admin-plans-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.admin-plans ul {
+  padding: 0;
+  list-style: none;
+}
+
+.admin-plans li {
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--border);
+}
