@@ -7,6 +7,7 @@ import { registerConcept2Routes } from './concept2Auth.js'
 import { registerStravaRoutes } from './strava.js'
 import { registerAdminPlanRoutes } from './adminPlans.js'
 import { requireImportToken } from './importAuth.js'
+import { registerWorkoutLinkRoutes } from './workoutLinks.js'
 
 const app = express()
 const PORT = process.env.PORT || 4000
@@ -32,6 +33,7 @@ registerConcept2Routes(app)
 registerStravaRoutes(app, pool)
 
 registerAdminPlanRoutes(app, pool, requireImportToken)
+registerWorkoutLinkRoutes(app, pool)
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function parseUuidQueryParam(res, value, name) {

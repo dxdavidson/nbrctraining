@@ -13,6 +13,7 @@ import RowingMachineTechnique from './RowingMachineTechnique'
 import OnTheWaterTechnique from './OnTheWaterTechnique'
 import InstallGuide from './InstallGuide'
 import ReloadPrompt from './components/ReloadPrompt'
+import WorkoutLink from './WorkoutLink'
 
 function App() {
   // Strip the deploy base path (e.g. "/training/") so route matching works when hosted under a sub-path.
@@ -25,7 +26,12 @@ function App() {
 
   let content
 
-  if (routePath === '/admin/import') {
+  const query = new URLSearchParams(window.location.search)
+  const hasWorkoutLink = routePath === '/' && ['plan_code', 'block_code', 'workout_code'].some((name) => query.has(name))
+
+  if (hasWorkoutLink) {
+    content = <WorkoutLink />
+  } else if (routePath === '/admin/import') {
     content = <AdminImport />
   } else if (routePath === '/admin/plans') {
     content = <AdminPlans />

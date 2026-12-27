@@ -139,3 +139,17 @@ export function fetchIntervals(workoutId: string): Promise<Interval[]> {
 export function fetchOtwWorkouts(): Promise<OtwWorkout[]> {
   return getJson('/api/otw/workouts')
 }
+
+export interface WorkoutLinkSelection {
+  plan_id: string
+  block_id: string
+  workout_id: string
+}
+
+export async function resolveWorkoutLink(planCode: string, blockCode: string, workoutCode: string): Promise<WorkoutLinkSelection | null> {
+  const params = new URLSearchParams({ plan_code: planCode, block_code: blockCode, workout_code: workoutCode })
+  const response = await fetch(`${API_BASE_URL}/api/workout-link?${params}`)
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`Failed to resolve workout link (${response.status}).`)
+  return response.json() as Promise<WorkoutLinkSelection>
+}

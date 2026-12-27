@@ -3,6 +3,13 @@ import { render, screen } from '@testing-library/react'
 import MarkdownDescription from './MarkdownDescription'
 
 describe('MarkdownDescription', () => {
+  it('renders a workout code link in a description', () => {
+    render(<MarkdownDescription value="Do [Warmup](/?plan_code=P&block_code=B&workout_code=W) first." />)
+    expect(screen.getByRole('link', { name: 'Warmup' })).toHaveAttribute(
+      'href', '/?plan_code=P&block_code=B&workout_code=W',
+    )
+  })
+
   it('renders an em dash for empty values', () => {
     const { container } = render(<MarkdownDescription value={null} />)
     expect(container.textContent).toBe('—')

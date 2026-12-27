@@ -49,6 +49,21 @@ afterEach(() => {
 })
 
 describe('PlanBrowser drill-down (narrow layout)', () => {
+  it('opens a linked workout even when its week is not current', async () => {
+    window.history.replaceState(null, '', '/?planId=p1&blockId=b1&workoutId=w1&week=all')
+    vi.mocked(api.fetchWorkouts).mockResolvedValue([
+      { ...workout, week_commencing: '2000-01-03' },
+      { ...workout, id: 'w2', workout_code: 'WC2', week_commencing: '2000-01-10' },
+    ])
+
+    render(<PlanBrowser />)
+
+    const table = await screen.findByRole('table', { name: 'Workouts' })
+    expect(await within(table).findByText('WC1')).toBeInTheDocument()
+    expect(within(table).getByRole('button', { name: 'Collapse WC1' })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Intervals' })).toBeInTheDocument()
+  })
+
   it('lists the current week once in the Week filter', async () => {
     vi.mocked(api.fetchWorkouts).mockResolvedValue([
       { ...workout, week_commencing: '2026-09-28' },

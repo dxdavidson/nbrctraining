@@ -68,6 +68,8 @@ The API currently expects the database tables to contain plan, block, workout, a
 
 The default **Rowing Plans** page is available at `/`. **On the Water** at `/otw.html` is a dedicated coxswain display for St Ayles skiff sessions. **Ramp Test** at `/ramp-test` generates and sends a configurable one-minute watt ramp, then estimates 2K pace from the final complete and partial stages. **Round Robin Ergos** remains a placeholder. The **Admin** menu contains the workout importer.
 
+Workout descriptions support Markdown links to another workout using its plan, block, and workout codes. For example, `Do [Warmup](/?plan_code=PLAN&block_code=BLOCK&workout_code=WARMUP) first.` opens the warmup in the plan browser. Replace the example codes with the exact codes, URL-encoding special characters (for example, spaces as `%20`). The plan and block must be published. These links survive reimporting workouts as long as all three codes stay the same; renaming or deleting a referenced workout will break the link.
+
 ## On-the-Water rowing
 
 Open **On the Water** from the main navigation or directly at `/otw.html`. It is a second Vite entry and is included in the PWA precache for direct offline launch. Real GPS and screen-wake features require a secure context (HTTPS, or localhost); real GPS also requires location permission.
