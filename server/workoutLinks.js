@@ -7,7 +7,7 @@ export function registerWorkoutLinkRoutes(app, pool) {
 
     try {
       const { rows } = await pool.query(
-        `SELECT p.id AS plan_id, b.id AS block_id, w.id AS workout_id
+        `SELECT p.id AS plan_id, b.id AS block_id, w.id AS workout_id, w.ergdata_url
          FROM workouts w
          JOIN blocks b ON b.id = w.block_id
          JOIN plans p ON p.id = b.plan_id

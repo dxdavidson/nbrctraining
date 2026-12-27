@@ -24,10 +24,11 @@ import {
   type Block,
   type Workout,
   type Interval,
+  type WorkoutLinkSelection,
 } from './api'
 import Pm5WorkoutSender from './Pm5WorkoutSender'
+import ErgDataLink from './components/ErgDataLink'
 import MarkdownDescription from './components/MarkdownDescription'
-import { resolveAssetUrl } from './resolveAssetUrl'
 import './PlanBrowser.css'
 
 const planColumns: Column<PlanRow>[] = [
@@ -96,20 +97,7 @@ const workoutColumns: Column<WorkoutRow>[] = [
     key: 'ergdata_url',
     header: <span className="sr-only">ErgData</span>,
     width: '2.5rem',
-    render: (w) => w.ergdata_url ? (
-      <a
-        className="ergdata-link"
-        href={w.ergdata_url}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`Open ${w.workout_code} in ErgData`}
-        title="Open in ErgData"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => event.stopPropagation()}
-      >
-        <img src={resolveAssetUrl('/ic_launcher_round.png')} width="18" height="18" alt="" />
-      </a>
-    ) : null,
+    render: (w) => <ErgDataLink workout={w} />,
   },
   { key: 'workout_code', header: 'Workout', render: (w) => w.workout_code, sortValue: (w) => w.workout_code },
   {
@@ -160,7 +148,7 @@ const workoutColumns: Column<WorkoutRow>[] = [
     header: 'Description',
     render: (w) => (
       <>
-        <MarkdownDescription value={w.description} className="table-markdown-description" />
+        <MarkdownDescription value={w.description} className="table-markdown-description" workoutLinks />
         <p className="workout-duration-summary">{w.durationSummary}</p>
       </>
     ),
@@ -227,8 +215,14 @@ function canExpandWorkout(workout: Workout): boolean {
   return workout.has_intervals === true || (workout.has_intervals === undefined && workout.wk_type !== 'OTW')
 }
 
-export default function PlanBrowser() {
-  const [selection, setSelection] = useUrlSelection()
+export default function PlanBrowser({ focusedSelection }: { focusedSelection?: WorkoutLinkSelection } = {}) {
+  const [urlSelection, setSelection] = useUrlSelection()
+  const selection = focusedSelection ? {
+    planId: focusedSelection.plan_id,
+    blockId: focusedSelection.block_id,
+    workoutId: focusedSelection.workout_id,
+    week: 'all',
+  } : urlSelection
   const [estimated2kSeconds] = useEstimated2kSeconds()
 
   const [plans, setPlans] = useState<Plan[]>([])
@@ -284,6 +278,7 @@ export default function PlanBrowser() {
       .then(async (loadedWorkouts) => {
         if (!active) return
         setWorkouts(loadedWorkouts)
+        if (focusedSelection) return
         const intervalEntries = await Promise.all(
           loadedWorkouts
             .filter(canExpandWorkout)
@@ -298,7 +293,7 @@ export default function PlanBrowser() {
     return () => {
       active = false
     }
-  }, [blockId])
+  }, [blockId, focusedSelection])
 
   useEffect(() => {
     if (!workoutId) {
@@ -444,6 +439,44 @@ export default function PlanBrowser() {
       emptyMessage="No plans found."
     />
   )
+
+  if (focusedSelection) {
+    const query = new URLSearchParams({
+      planId: focusedSelection.plan_id,
+      blockId: focusedSelection.block_id,
+      workoutId: focusedSelection.workout_id,
+      week: 'all',
+    })
+    return (
+      <section className="plan-browser focused-workout" aria-label="Workout">
+        <a href={`${import.meta.env.BASE_URL}?${query}`}>View in plan</a>
+        {error && <p className="plan-browser-error" role="alert">{error}</p>}
+        {!selectedWorkout && !error && (
+          <p>{loadingPlans || loadingWorkouts ? 'Loading workout...' : 'Workout not found.'}</p>
+        )}
+        {selectedWorkout && (
+          <>
+            <header>
+              <div className="focused-workout-title">
+                <h1>{selectedWorkout.workout_code}</h1>
+                <ErgDataLink workout={selectedWorkout} />
+              </div>
+            </header>
+            <MarkdownDescription value={selectedWorkout.description} className="focused-workout-description" workoutLinks />
+            {!error && !loadingIntervals && intervals.length > 0 && (
+              <p className="workout-duration-summary">{formatWorkoutDurationSummary(intervals, estimated2kSeconds)}</p>
+            )}
+            {!error && (
+              <>
+                <IntervalsTable intervals={intervals} estimated2kSeconds={estimated2kSeconds} loading={loadingIntervals} />
+                <Pm5WorkoutSender workout={selectedWorkout} intervals={intervals} />
+              </>
+            )}
+          </>
+        )}
+      </section>
+    )
+  }
 
   return (
     <section className="plan-browser" aria-label="Training plan browser">

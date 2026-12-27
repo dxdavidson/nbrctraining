@@ -1,0 +1,5 @@
+plan_code,block_code,wk_type,workout_code,week_commencing,description,sort_order,level,interval_code,interval_order,repeat_count,work_kind,work_value,spm,recovery_kind,recovery_value,target_mode,target_value,ergdata_url
+P2026_2027,B2,Ergo,W12S1,2027-01-04,12' @ L4 (R20) / 1' rest + 10' @ L4 (R22) / 1' rest + 8' @ L4 (R24),10,L4,W12S1_1,1,1,time,720,20,time,60,L4,,https://workout.ergdata.com/shared/x2co48pu
+P2026_2027,B2,Ergo,W12S1,2027-01-04,12' @ L4 (R20) / 1' rest + 10' @ L4 (R22) / 1' rest + 8' @ L4 (R24),10,L4,W12S1_2,2,1,time,600,22,time,60,L4,,https://workout.ergdata.com/shared/x2co48pu
+P2026_2027,B2,Ergo,W12S1,2027-01-04,12' @ L4 (R20) / 1' rest + 10' @ L4 (R22) / 1' rest + 8' @ L4 (R24),10,L4,W12S1_3,3,1,time,480,24,time,0,L4,,https://workout.ergdata.com/shared/x2co48pu
+P2026_2027,B2,Ergo,W12S2,2027-01-04,[5.5 min warmup](/?plan_code=Others&block_code=Warmups&workout_code=5.5minWarmup) then :-  \n7 × 3' @ L2 / 3' rest,20,L2,W12S2_1,1,7,time,180,,time,180,L2,,https://workout.ergdata.com/shared/hevxnyll

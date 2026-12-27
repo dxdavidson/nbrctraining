@@ -49,6 +49,36 @@ afterEach(() => {
 })
 
 describe('PlanBrowser drill-down (narrow layout)', () => {
+  it('shows the linked workout ErgData icon in a workout description without selecting the row', async () => {
+    window.history.replaceState(null, '', '/?planId=p1&blockId=b1')
+    vi.mocked(api.fetchWorkouts).mockResolvedValue([{
+      ...workout,
+      description: 'Do [Warmup](/?plan_code=P&block_code=B&workout_code=Warmup) first.',
+    }])
+    vi.mocked(api.resolveWorkoutLink).mockResolvedValue({
+      plan_id: 'p1', block_id: 'b1', workout_id: 'warmup', ergdata_url: 'https://example.com/warmup',
+    })
+    const user = userEvent.setup()
+    render(<PlanBrowser />)
+
+    const icon = await screen.findByRole('link', { name: 'Open Warmup in ErgData' })
+    expect(icon).toHaveAttribute('href', 'https://example.com/warmup')
+    await user.click(icon)
+    expect(new URLSearchParams(window.location.search).get('workoutId')).toBeNull()
+  })
+
+  it('does not select a workout when its ErgData icon is clicked', async () => {
+    vi.mocked(api.fetchWorkouts).mockResolvedValue([{ ...workout, ergdata_url: 'https://example.com/ergdata' }])
+    window.history.replaceState(null, '', '/?planId=p1&blockId=b1')
+    const user = userEvent.setup()
+    render(<PlanBrowser />)
+
+    const link = await screen.findByRole('link', { name: 'Open WC1 in ErgData' })
+    expect(link.querySelector('img')).toHaveAttribute('src', '/ic_launcher_round.png')
+    await user.click(link)
+    expect(new URLSearchParams(window.location.search).get('workoutId')).toBeNull()
+  })
+
   it('opens a linked workout even when its week is not current', async () => {
     window.history.replaceState(null, '', '/?planId=p1&blockId=b1&workoutId=w1&week=all')
     vi.mocked(api.fetchWorkouts).mockResolvedValue([

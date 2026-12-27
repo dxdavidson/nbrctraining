@@ -29,13 +29,21 @@ after(async () => {
 
 test('resolves exact codes only within published plans and blocks', async () => {
   queries = []
-  result = { rows: [{ plan_id: 'p1', block_id: 'b1', workout_id: 'w1' }] }
+  result = { rows: [{ plan_id: 'p1', block_id: 'b1', workout_id: 'w1', ergdata_url: 'https://example.com/ergdata' }] }
   const response = await fetch(`${url}?plan_code=P%201&block_code=B%26B&workout_code=Warmup`)
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), result.rows[0])
   assert.deepEqual(queries[0].values, ['P 1', 'B&B', 'Warmup'])
   assert.match(queries[0].sql, /p\.published = TRUE AND b\.published = TRUE/)
+  assert.match(queries[0].sql, /w\.ergdata_url/)
   assert.match(queries[0].sql, /p\.plan_code = \$1 AND b\.block_code = \$2 AND w\.workout_code = \$3/)
+})
+
+test('returns a null ErgData URL when none is attached', async () => {
+  result = { rows: [{ plan_id: 'p1', block_id: 'b1', workout_id: 'w1', ergdata_url: null }] }
+  const response = await fetch(`${url}?plan_code=P&block_code=B&workout_code=W`)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), result.rows[0])
 })
 
 test('rejects missing and repeated codes and returns 404 for unavailable workouts', async () => {

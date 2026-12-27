@@ -144,6 +144,7 @@ export interface WorkoutLinkSelection {
   plan_id: string
   block_id: string
   workout_id: string
+  ergdata_url: string | null
 }
 
 export async function resolveWorkoutLink(planCode: string, blockCode: string, workoutCode: string): Promise<WorkoutLinkSelection | null> {

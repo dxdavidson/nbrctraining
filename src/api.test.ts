@@ -5,7 +5,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('resolveWorkoutLink', () => {
   it('encodes the codes and returns the resolved selection', async () => {
-    const selection = { plan_id: 'p1', block_id: 'b1', workout_id: 'w1' }
+    const selection = { plan_id: 'p1', block_id: 'b1', workout_id: 'w1', ergdata_url: 'https://example.com/ergdata' }
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(selection), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
