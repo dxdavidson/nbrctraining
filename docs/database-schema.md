@@ -44,6 +44,14 @@ erDiagram
 		string target_mode
 		float target_value
 	}
+	DRILLS {
+		string drill_code PK
+		string category
+		string title
+		string description
+		string video_url
+		int sort_order
+	}
 	CONCEPT2_TOKENS {
         uuid id PK
         uuid device_id
@@ -81,6 +89,8 @@ erDiagram
 ```
 
 Plan and block dates are optional. An absent start or end date leaves that end of the range open; an end date, when present, must not precede the start date.
+
+`DRILLS` is standalone. Its stable `drill_code` identifies links from workout descriptions; `category` is `ergo` or `on-the-water`. Descriptions are Markdown, video URLs are HTTP(S), and `sort_order` controls listing order.
 
 `CONCEPT2_TOKENS` is standalone (no FK to the plan/block/workout hierarchy) — `device_id` is a random identifier issued in a browser cookie when an athlete links their Concept2 account, since the app has no separate login system.
 

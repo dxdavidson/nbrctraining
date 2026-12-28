@@ -3,6 +3,7 @@ import Estimated2kTimeInput from './Estimated2kTimeInput'
 import AdminImport from './AdminImport'
 import AdminSettings from './AdminSettings'
 import AdminPlans from './AdminPlans'
+import AdminDrills from './AdminDrills'
 import PlanDescription from './PlanDescription'
 import PaceGuidanceTool from './PaceGuidanceTool'
 import AboutBox from './AboutBox'
@@ -14,6 +15,7 @@ import OnTheWaterTechnique from './OnTheWaterTechnique'
 import InstallGuide from './InstallGuide'
 import ReloadPrompt from './components/ReloadPrompt'
 import WorkoutLink from './WorkoutLink'
+import { DrillFocus } from './DrillPage'
 
 function App() {
   // Strip the deploy base path (e.g. "/training/") so route matching works when hosted under a sub-path.
@@ -29,12 +31,16 @@ function App() {
   const query = new URLSearchParams(window.location.search)
   const hasWorkoutLink = routePath === '/' && ['plan_code', 'block_code', 'workout_code'].some((name) => query.has(name))
 
-  if (hasWorkoutLink) {
+  if (routePath === '/' && query.has('drill_code')) {
+    content = <DrillFocus />
+  } else if (hasWorkoutLink) {
     content = <WorkoutLink />
   } else if (routePath === '/admin/import') {
     content = <AdminImport />
   } else if (routePath === '/admin/plans') {
     content = <AdminPlans />
+  } else if (routePath === '/admin/drills') {
+    content = <AdminDrills />
   } else if (routePath === '/admin/settings') {
     content = <AdminSettings />
   } else if (routePath === '/ramp-test') {

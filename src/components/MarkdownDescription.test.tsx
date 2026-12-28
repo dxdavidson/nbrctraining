@@ -12,6 +12,38 @@ afterEach(() => {
 })
 
 describe('MarkdownDescription', () => {
+  it('uses the drill title and opens its video independently under the deployed base path', async () => {
+    vi.stubEnv('BASE_URL', '/training/')
+    window.history.replaceState(null, '', '/training/')
+    vi.mocked(api.fetchDrill).mockResolvedValue({
+      drill_code: 'pick-drill', category: 'ergo', title: 'Pick Drill', description: '',
+      video_url: 'https://youtu.be/example', sort_order: 10,
+    })
+    render(<MarkdownDescription workoutLinks value="[Old title](/?drill_code=pick-drill)" />)
+
+    expect(await screen.findByRole('link', { name: 'Pick Drill' })).toHaveAttribute('href', '/training/?drill_code=pick-drill')
+    expect(screen.getByRole('link', { name: 'Play Pick Drill video' })).toHaveAttribute('href', 'https://youtu.be/example')
+    expect(api.fetchDrill).toHaveBeenCalledWith('pick-drill')
+  })
+
+  it('reports missing drill links and ignores ambiguous or foreign links', async () => {
+    vi.mocked(api.fetchDrill).mockResolvedValue(null)
+    render(<MarkdownDescription workoutLinks value={'[Missing](/?drill_code=missing) [Ambiguous](/?drill_code=a&drill_code=b) [Foreign](https://example.com/?drill_code=a)'} />)
+    expect(await screen.findByText(/Linked drill not found/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Missing' })).toBeInTheDocument()
+    expect(api.fetchDrill).toHaveBeenCalledOnce()
+  })
+
+  it('rejects unsafe video URLs rather than rendering a play link', async () => {
+    vi.mocked(api.fetchDrill).mockResolvedValue({
+      drill_code: 'pick-drill', category: 'ergo', title: 'Pick Drill', description: '',
+      video_url: 'javascript:alert(1)', sort_order: 10,
+    })
+    render(<MarkdownDescription workoutLinks value="[Pick Drill](/?drill_code=pick-drill)" />)
+    expect(await screen.findByText(/invalid video URL/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Play Pick Drill video' })).not.toBeInTheDocument()
+  })
+
   it('renders a workout code link in a description', () => {
     render(<MarkdownDescription value="Do [Warmup](/?plan_code=P&block_code=B&workout_code=W) first." />)
     expect(screen.getByRole('link', { name: 'Warmup' })).toHaveAttribute(

@@ -63,6 +63,16 @@ export interface OtwWorkout {
   intervals: Interval[]
 }
 
+export type DrillCategory = 'ergo' | 'on-the-water'
+export interface Drill {
+  drill_code: string
+  category: DrillCategory
+  title: string
+  description: string
+  video_url: string
+  sort_order: number
+}
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4000'
 
 export async function adminRequest<T>(path: string, token: string, options: RequestInit = {}): Promise<T> {
@@ -120,6 +130,17 @@ async function getJson<T>(path: string): Promise<T> {
     throw new Error(`Request to ${path} failed with status ${response.status}`)
   }
   return response.json() as Promise<T>
+}
+
+export function fetchDrills(category: DrillCategory): Promise<Drill[]> {
+  return getJson(`/api/drills?category=${encodeURIComponent(category)}`)
+}
+
+export async function fetchDrill(code: string): Promise<Drill | null> {
+  const response = await fetch(`${API_BASE_URL}/api/drills/${encodeURIComponent(code)}`)
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`Failed to fetch drill (${response.status}).`)
+  return response.json() as Promise<Drill>
 }
 
 function validDate(value: unknown): value is string | null {

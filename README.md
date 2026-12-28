@@ -62,7 +62,7 @@ The included schema can be applied to an empty database with `psql` (replace the
 psql "postgresql://user:password@localhost:5432/nbrctraining" -f db/schema.sql
 ```
 
-The API currently expects the database tables to contain plan, block, workout, and interval data. The schema creates the tables but does not add seed data.
+The API expects the database tables to contain plan, block, workout, and interval data. The schema includes the existing technique videos as drill seed data; it does not seed plans or workouts.
 
 ## Navigation
 
@@ -71,6 +71,10 @@ The default **Rowing Plans** page is available at `/`. **On the Water** at `/otw
 The plan browser defaults to **Current** plans and blocks. A published record is current from its start date through its end date, inclusive, using the device's local date; missing start or end dates leave that side of the range open. Choose **All** to see past and future records. Links to past or future published workouts remain accessible and show their plan with the filter set to All. Unpublished plans and blocks are never listed in the plan browser. The On the Water workout picker has its own catalogue and includes unpublished workouts. Plan and block lists prefer fresh data online but can use cached data offline, which may not reflect recent changes; open the app online after upgrading to refresh older caches.
 
 Workout descriptions support Markdown links to another workout using its plan, block, and workout codes. For example, `Do [Warmup](/?plan_code=PLAN&block_code=BLOCK&workout_code=WARMUP) first.` opens a focused workout view with a **View in plan** link. When the linked workout has an ErgData URL, its icon also appears next to the link and opens ErgData directly. Replace the example codes with the exact codes, URL-encoding special characters (for example, spaces as `%20`). Use a relative link rather than a localhost URL so it works when deployed. The plan and block must be published. These links survive reimporting workouts as long as all three codes stay the same; renaming or deleting a referenced workout will break the link.
+
+The rowing-machine and on-the-water technique pages list drills from the database, filtered by category. Each drill has a stable lowercase hyphenated code, title, Markdown description, HTTP(S) video URL, and sort order. YouTube videos show a preview; other video URLs are shown as links. Use **Admin → Drills** at `/admin/drills` and the import token to add, edit, or delete drills and filter the list by type. Codes cannot be changed after creation, and deleting a drill breaks links to it. Apply [the drill migration](db/migrations/2026-12-29-add-drills.sql) before deploying the updated API; it creates the table and preserves the existing technique videos.
+
+In a workout description, use a Markdown link such as `[Pick Drill](/?drill_code=pick-drill)`. The displayed title comes from the drill, the link opens its focused view, and the adjacent play icon opens the video directly. Use the exact drill code and keep it stable: changing or deleting a code breaks existing links.
 
 ## On-the-Water rowing
 
