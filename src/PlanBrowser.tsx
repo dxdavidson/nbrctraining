@@ -222,9 +222,8 @@ function localDate(date: Date): string {
   return `${year}-${month}-${day}`
 }
 
-function isCurrent(record: { start_date: string | null; end_date: string | null }, today: string): boolean {
-  return (!record.start_date || record.start_date.slice(0, 10) <= today)
-    && (!record.end_date || record.end_date.slice(0, 10) >= today)
+function isActive(record: { end_date: string | null }, today: string): boolean {
+  return !record.end_date || record.end_date.slice(0, 10) >= today
 }
 
 export default function PlanBrowser({ focusedSelection }: { focusedSelection?: WorkoutLinkSelection } = {}) {
@@ -336,12 +335,12 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
   const selectedPlan = plans.find((p) => p.id === planId) ?? null
   const selectedBlock = blocks.find((b) => b.id === blockId) ?? null
   const selectedWorkout = workouts.find((w) => w.id === workoutId) ?? null
-  const selectedOutsideCurrent = Boolean(
-    (selectedPlan && !isCurrent(selectedPlan, today)) || (selectedBlock && !isCurrent(selectedBlock, today)),
+  const selectedOutsideActive = Boolean(
+    (selectedPlan && !isActive(selectedPlan, today)) || (selectedBlock && !isActive(selectedBlock, today)),
   )
-  const effectivePeriod = period === 'all' || selectedOutsideCurrent ? 'all' : 'current'
-  const visiblePlans = effectivePeriod === 'all' ? plans : plans.filter((plan) => isCurrent(plan, today))
-  const visibleBlocks = effectivePeriod === 'all' ? blocks : blocks.filter((block) => isCurrent(block, today))
+  const effectivePeriod = period === 'all' || selectedOutsideActive ? 'all' : 'active'
+  const visiblePlans = effectivePeriod === 'all' ? plans : plans.filter((plan) => isActive(plan, today))
+  const visibleBlocks = effectivePeriod === 'all' ? blocks : blocks.filter((block) => isActive(block, today))
 
   const breadcrumbItems = [
     { label: 'Plans', onClick: () => setSelection({ planId: null, blockId: null, workoutId: null, week: null }) },
@@ -449,7 +448,7 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
       )}
       getRowLabel={(b) => b.title}
       loading={loadingBlocks}
-      emptyMessage={effectivePeriod === 'current' ? 'No current blocks in this plan. Select All to see other blocks.' : 'No blocks in this plan.'}
+      emptyMessage={effectivePeriod === 'active' ? 'No active blocks in this plan. Select All to see other blocks.' : 'No blocks in this plan.'}
     />
   )
 
@@ -468,7 +467,7 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
       )}
       getRowLabel={(p) => p.title}
       loading={loadingPlans}
-      emptyMessage={effectivePeriod === 'current' ? 'No current plans. Select All to see other plans.' : 'No plans found.'}
+      emptyMessage={effectivePeriod === 'active' ? 'No active plans. Select All to see other plans.' : 'No plans found.'}
     />
   )
 
@@ -545,16 +544,16 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
             value={effectivePeriod}
             onChange={(event) => {
               const nextPeriod = event.target.value
-              if (nextPeriod === 'current' && selectedPlan && !isCurrent(selectedPlan, today)) {
+              if (nextPeriod === 'active' && selectedPlan && !isActive(selectedPlan, today)) {
                 setSelection({ period: nextPeriod, planId: null, blockId: null, workoutId: null, week: null })
-              } else if (nextPeriod === 'current' && selectedBlock && !isCurrent(selectedBlock, today)) {
+              } else if (nextPeriod === 'active' && selectedBlock && !isActive(selectedBlock, today)) {
                 setSelection({ period: nextPeriod, blockId: null, workoutId: null, week: null })
               } else {
                 setSelection({ period: nextPeriod })
               }
             }}
           >
-            <option value="current">Current</option>
+            <option value="active">Active</option>
             <option value="all">All</option>
           </select>
         </label>

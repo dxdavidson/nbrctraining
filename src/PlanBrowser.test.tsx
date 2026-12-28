@@ -50,7 +50,7 @@ afterEach(() => {
 })
 
 describe('PlanBrowser drill-down (narrow layout)', () => {
-  it('defaults to current plans and blocks and can show all published records', async () => {
+  it('defaults to active plans and blocks, including future records, and can show past records', async () => {
     const dateAtOffset = (days: number) => {
       const date = new Date()
       date.setHours(12, 0, 0, 0)
@@ -61,30 +61,31 @@ describe('PlanBrowser drill-down (narrow layout)', () => {
     vi.mocked(api.fetchPlans).mockResolvedValue([
       plan,
       { ...plan, id: 'expired', title: 'Past Plan', end_date: dateAtOffset(-1) },
-      { ...plan, id: 'future', title: 'Future Plan', start_date: dateAtOffset(1) },
+      { ...plan, id: 'future', title: 'Future Plan', start_date: dateAtOffset(1), end_date: dateAtOffset(45) },
       { ...plan, id: 'boundary', title: 'Today Plan', start_date: today, end_date: today },
     ])
     vi.mocked(api.fetchBlocks).mockResolvedValue([
       block,
       { ...block, id: 'expired-block', title: 'Past Block', end_date: dateAtOffset(-1) },
-      { ...block, id: 'future-block', title: 'Future Block', start_date: dateAtOffset(1) },
+      { ...block, id: 'future-block', title: 'Future Block', start_date: dateAtOffset(1), end_date: dateAtOffset(45) },
       { ...block, id: 'boundary-block', title: 'Today Block', start_date: today, end_date: today },
     ])
     const user = userEvent.setup()
     render(<PlanBrowser />)
 
-    expect(screen.getByRole('option', { name: 'All' })).toHaveValue('all')
+    expect(screen.getByLabelText('Show')).toHaveValue('active')
+    expect(screen.getByRole('option', { name: 'Active' })).toHaveValue('active')
     const plansTable = await screen.findByRole('table', { name: 'Plans' })
     expect(await within(plansTable).findByText('Plan One')).toBeInTheDocument()
     expect(within(plansTable).getByText('Today Plan')).toBeInTheDocument()
     expect(within(plansTable).queryByText('Past Plan')).not.toBeInTheDocument()
-    expect(within(plansTable).queryByText('Future Plan')).not.toBeInTheDocument()
+    expect(within(plansTable).getByText('Future Plan')).toBeInTheDocument()
     await user.click(within(plansTable).getByText('Plan One'))
     const blocksTable = await screen.findByRole('table', { name: 'Blocks' })
     expect(await within(blocksTable).findByText('Block One')).toBeInTheDocument()
     expect(within(blocksTable).getByText('Today Block')).toBeInTheDocument()
     expect(within(blocksTable).queryByText('Past Block')).not.toBeInTheDocument()
-    expect(within(blocksTable).queryByText('Future Block')).not.toBeInTheDocument()
+    expect(within(blocksTable).getByText('Future Block')).toBeInTheDocument()
 
     await user.selectOptions(screen.getByLabelText('Show'), 'all')
     expect(within(plansTable).getByText('Past Plan')).toBeInTheDocument()
@@ -94,7 +95,26 @@ describe('PlanBrowser drill-down (narrow layout)', () => {
     expect(new URLSearchParams(window.location.search).get('period')).toBe('all')
   })
 
-  it('keeps links to past workouts visible and clears hidden selections when switching to current', async () => {
+  it('keeps upcoming selections visible when switching to active and supports old current links', async () => {
+    window.history.replaceState(null, '', '/?planId=p1&blockId=b1&workoutId=w1&week=all&period=current')
+    vi.mocked(api.fetchPlans).mockResolvedValue([{ ...plan, start_date: '2999-01-01', end_date: '2999-12-31' }])
+    vi.mocked(api.fetchBlocks).mockResolvedValue([{ ...block, start_date: '2999-01-01', end_date: '2999-12-31' }])
+    const user = userEvent.setup()
+    render(<PlanBrowser />)
+
+    expect(await screen.findByRole('table', { name: 'Intervals' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Show')).toHaveValue('active')
+    await user.selectOptions(screen.getByLabelText('Show'), 'all')
+    await user.selectOptions(screen.getByLabelText('Show'), 'active')
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get('period')).toBe('active')
+    expect(params.get('planId')).toBe('p1')
+    expect(params.get('blockId')).toBe('b1')
+    expect(params.get('workoutId')).toBe('w1')
+    expect(screen.getByRole('table', { name: 'Intervals' })).toBeInTheDocument()
+  })
+
+  it('keeps links to past workouts visible and clears hidden selections when switching to active', async () => {
     window.history.replaceState(null, '', '/?planId=p1&blockId=b1&workoutId=w1&week=all')
     vi.mocked(api.fetchPlans).mockResolvedValue([
       { ...plan, end_date: '2000-01-01' },
@@ -106,25 +126,25 @@ describe('PlanBrowser drill-down (narrow layout)', () => {
 
     expect(await screen.findByRole('table', { name: 'Intervals' })).toBeInTheDocument()
     expect(screen.getByLabelText('Show')).toHaveValue('all')
-    await user.selectOptions(screen.getByLabelText('Show'), 'current')
-    expect(screen.getByLabelText('Show')).toHaveValue('current')
+    await user.selectOptions(screen.getByLabelText('Show'), 'active')
+    expect(screen.getByLabelText('Show')).toHaveValue('active')
     expect(screen.getByText('Current Plan')).toBeInTheDocument()
     expect(screen.queryByText('Plan One')).not.toBeInTheDocument()
     expect(new URLSearchParams(window.location.search).get('planId')).toBeNull()
     expect(screen.queryByRole('table', { name: 'Intervals' })).not.toBeInTheDocument()
   })
 
-  it('explains an empty current list and lets users show past plans', async () => {
+  it('explains an empty active list and lets users show past plans', async () => {
     vi.mocked(api.fetchPlans).mockResolvedValue([{ ...plan, end_date: '2000-01-01' }])
     const user = userEvent.setup()
     render(<PlanBrowser />)
 
-    expect(await screen.findByText('No current plans. Select All to see other plans.')).toBeInTheDocument()
+    expect(await screen.findByText('No active plans. Select All to see other plans.')).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Show'), 'all')
     expect(screen.getByText('Plan One')).toBeInTheDocument()
   })
 
-  it('keeps a current plan selected when hiding its past block', async () => {
+  it('keeps an active plan selected when hiding its past block', async () => {
     window.history.replaceState(null, '', '/?planId=p1&blockId=b1&workoutId=w1&week=all')
     vi.mocked(api.fetchBlocks).mockResolvedValue([{ ...block, end_date: '2000-01-01' }])
     const user = userEvent.setup()
@@ -132,7 +152,7 @@ describe('PlanBrowser drill-down (narrow layout)', () => {
 
     expect(await screen.findByRole('table', { name: 'Intervals' })).toBeInTheDocument()
     expect(screen.getByLabelText('Show')).toHaveValue('all')
-    await user.selectOptions(screen.getByLabelText('Show'), 'current')
+    await user.selectOptions(screen.getByLabelText('Show'), 'active')
     const params = new URLSearchParams(window.location.search)
     expect(params.get('planId')).toBe('p1')
     expect(params.get('blockId')).toBeNull()
@@ -140,7 +160,7 @@ describe('PlanBrowser drill-down (narrow layout)', () => {
     expect(screen.queryByRole('table', { name: 'Intervals' })).not.toBeInTheDocument()
   })
 
-  it('updates current plans at local midnight', async () => {
+  it('expires active plans after their end date at local midnight', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 0, 1, 23, 59, 59))
     vi.mocked(api.fetchPlans).mockResolvedValue([
@@ -151,7 +171,7 @@ describe('PlanBrowser drill-down (narrow layout)', () => {
     await act(async () => {})
 
     expect(screen.getByText('Plan One')).toBeInTheDocument()
-    expect(screen.queryByText('Tomorrow Plan')).not.toBeInTheDocument()
+    expect(screen.getByText('Tomorrow Plan')).toBeInTheDocument()
     await act(async () => { await vi.advanceTimersByTimeAsync(1100) })
     expect(screen.queryByText('Plan One')).not.toBeInTheDocument()
     expect(screen.getByText('Tomorrow Plan')).toBeInTheDocument()
