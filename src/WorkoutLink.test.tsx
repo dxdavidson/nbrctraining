@@ -16,10 +16,10 @@ beforeEach(() => {
   window.localStorage.clear()
   vi.mocked(api.resolveWorkoutLink).mockResolvedValue(selection)
   vi.mocked(api.fetchPlans).mockResolvedValue([
-    { id: 'p1', plan_code: 'P 1', title: 'Other Workouts', description: null, start_date: null, published: true },
+    { id: 'p1', plan_code: 'P 1', title: 'Other Workouts', description: null, start_date: null, end_date: null, published: true },
   ])
   vi.mocked(api.fetchBlocks).mockResolvedValue([
-    { id: 'b1', plan_id: 'p1', block_code: 'B&B', title: 'Warmups', description: null, start_date: null },
+    { id: 'b1', plan_id: 'p1', block_code: 'B&B', title: 'Warmups', description: null, start_date: null, end_date: null },
   ])
   vi.mocked(api.fetchWorkouts).mockResolvedValue([
     workout,

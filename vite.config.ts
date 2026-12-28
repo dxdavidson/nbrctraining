@@ -104,10 +104,21 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
         // Let direct navigations to static images hit the network instead of falling back to the app shell.
         navigateFallbackDenylist: [/\.(?:png|jpe?g|gif|svg|webp|ico|avif)$/i],
-        // Cache read-only training data so previously viewed workouts remain available offline.
+        // Prefer fresh plan and block dates, while retaining offline access.
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => /\/api\/(plans|blocks|workouts|intervals|otw\/workouts)/.test(url.pathname),
+            urlPattern: ({ url }) => /\/api\/(plans|blocks)$/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'nbrctraining-api-cache',
+              expiration: {
+                maxEntries: 200,
+                maxAgeSeconds: 60 * 60 * 24 * 7,
+              },
+            },
+          },
+          {
+            urlPattern: ({ url }) => /\/api\/(workouts|intervals|otw\/workouts)/.test(url.pathname),
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'nbrctraining-api-cache',

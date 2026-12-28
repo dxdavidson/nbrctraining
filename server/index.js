@@ -48,7 +48,9 @@ function parseUuidQueryParam(res, value, name) {
 app.get('/api/plans', async (_req, res) => {
   try {
     const { rows } = await pool.query(
-      'SELECT id, plan_code, title, description, start_date, published FROM plans WHERE published = TRUE ORDER BY title'
+      `SELECT id, plan_code, title, description, to_char(start_date, 'YYYY-MM-DD') AS start_date,
+              to_char(end_date, 'YYYY-MM-DD') AS end_date, published
+       FROM plans WHERE published = TRUE ORDER BY title`
     )
     res.json(rows)
   } catch (err) {
@@ -64,7 +66,8 @@ app.get('/api/blocks', async (req, res) => {
 
   try {
     const { rows } = await pool.query(
-      `SELECT b.id, b.plan_id, b.block_code, b.title, b.description, b.start_date
+      `SELECT b.id, b.plan_id, b.block_code, b.title, b.description,
+              to_char(b.start_date, 'YYYY-MM-DD') AS start_date, to_char(b.end_date, 'YYYY-MM-DD') AS end_date
        FROM blocks b
        JOIN plans p ON p.id = b.plan_id
        WHERE b.plan_id = $1 AND b.published = TRUE AND p.published = TRUE

@@ -9,8 +9,8 @@ vi.mock('./api', async (importOriginal) => ({
   adminRequest: vi.fn(),
 }))
 
-const plan = { id: 'p1', plan_code: 'P1', title: 'Winter', description: null, start_date: null, published: false }
-const block = { id: 'b1', plan_id: 'p1', block_code: 'B1', title: 'Base', description: 'Easy', start_date: '2026-01-01', published: false }
+const plan = { id: 'p1', plan_code: 'P1', title: 'Winter', description: null, start_date: null, end_date: null, published: false }
+const block = { id: 'b1', plan_id: 'p1', block_code: 'B1', title: 'Base', description: 'Easy', start_date: '2026-01-01', end_date: null, published: false }
 
 afterEach(() => {
   vi.resetAllMocks()
@@ -18,12 +18,32 @@ afterEach(() => {
 })
 
 describe('AdminPlans', () => {
+  it('loads and clears an existing end date', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.adminRequest)
+      .mockResolvedValueOnce([{ ...plan, end_date: '2027-03-31' }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(plan)
+    render(<AdminPlans />)
+
+    await user.type(screen.getByLabelText('Import token'), 'secret')
+    await user.click(screen.getByRole('button', { name: 'Load plans and blocks' }))
+    await user.selectOptions(await screen.findByLabelText('Select plan'), 'p1')
+    await user.click(screen.getByRole('button', { name: 'Edit plan' }))
+    expect(screen.getByLabelText('End date')).toHaveValue('2027-03-31')
+    await user.clear(screen.getByLabelText('End date'))
+    await user.click(screen.getByRole('button', { name: 'Save plan' }))
+    expect(api.adminRequest).toHaveBeenLastCalledWith('/plans/p1', 'secret', expect.objectContaining({
+      body: JSON.stringify({ title: 'Winter', description: null, start_date: null, end_date: null, published: false, plan_code: 'P1' }),
+    }))
+  })
+
   it('loads unpublished records and creates and edits plan and block fields', async () => {
     const user = userEvent.setup()
     vi.mocked(api.adminRequest)
       .mockResolvedValueOnce([plan])
       .mockResolvedValueOnce([block])
-      .mockResolvedValueOnce({ ...plan, title: 'Winter updated', published: true })
+      .mockResolvedValueOnce({ ...plan, title: 'Winter updated', end_date: '2027-03-31', published: true })
       .mockResolvedValueOnce({ ...block, id: 'b2', block_code: 'B2', title: 'Build', description: null, start_date: null })
     render(<AdminPlans />)
     await user.type(screen.getByLabelText('Import token'), 'secret')
@@ -33,19 +53,25 @@ describe('AdminPlans', () => {
     await user.click(screen.getByRole('button', { name: 'Edit plan' }))
     await user.clear(screen.getByLabelText('Title'))
     await user.type(screen.getByLabelText('Title'), 'Winter updated')
+    await user.type(screen.getByLabelText('End date'), '2027-03-31')
     await user.click(screen.getByLabelText('Published'))
     await user.click(screen.getByRole('button', { name: 'Save plan' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Plan saved')
     expect(api.adminRequest).toHaveBeenNthCalledWith(3, '/plans/p1', 'secret', expect.objectContaining({
       method: 'PUT',
-      body: JSON.stringify({ title: 'Winter updated', description: null, start_date: null, published: true, plan_code: 'P1' }),
+      body: JSON.stringify({ title: 'Winter updated', description: null, start_date: null, end_date: '2027-03-31', published: true, plan_code: 'P1' }),
     }))
     await user.click(screen.getByRole('button', { name: 'New block' }))
     await user.type(screen.getByLabelText('Block code'), 'B2')
     await user.type(screen.getByLabelText('Title'), 'Build')
+    await user.type(screen.getByLabelText('Start date'), '2027-01-01')
+    await user.type(screen.getByLabelText('End date'), '2027-03-31')
     await user.click(screen.getByRole('button', { name: 'Save block' }))
     expect(await screen.findByText('Build (B2) - unpublished')).toBeInTheDocument()
-    expect(api.adminRequest).toHaveBeenNthCalledWith(4, '/blocks', 'secret', expect.objectContaining({ method: 'POST' }))
+    expect(api.adminRequest).toHaveBeenNthCalledWith(4, '/blocks', 'secret', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ title: 'Build', description: null, start_date: '2027-01-01', end_date: '2027-03-31', published: false, plan_id: 'p1', block_code: 'B2' }),
+    }))
   })
 
   it('confirms cascading deletion and surfaces errors without discarding records', async () => {

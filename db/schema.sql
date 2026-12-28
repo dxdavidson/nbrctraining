@@ -8,7 +8,9 @@ CREATE TABLE plans (
     title       TEXT NOT NULL,
     description TEXT,
     start_date  DATE,
+    end_date    DATE,
     published   BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT chk_plans_date_range CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date),
     CONSTRAINT uq_plans_plan_code UNIQUE (plan_code)
 );
 
@@ -19,7 +21,9 @@ CREATE TABLE blocks (
     title       TEXT NOT NULL,
     description TEXT,
     start_date  DATE,
+    end_date    DATE,
     published   BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT chk_blocks_date_range CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date),
     CONSTRAINT uq_blocks_plan_id_block_code UNIQUE (plan_id, block_code)
 );
 

@@ -1,7 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resolveWorkoutLink } from './api'
+import { fetchBlocks, fetchPlans, resolveWorkoutLink } from './api'
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('plan and block dates', () => {
+  it('reports an older API or cache response without end dates', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 'p1', start_date: null }])))
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 'b1', start_date: null }])))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchPlans()).rejects.toThrow('Plan dates are unavailable or invalid')
+    await expect(fetchBlocks('p1')).rejects.toThrow('Block dates are unavailable or invalid')
+  })
+
+  it('rejects invalid dates and reversed ranges instead of treating them as current', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 'p1', start_date: null, end_date: '2026-02-30' }])))
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 'b1', start_date: '2026-02-01', end_date: '2026-01-31' }])))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchPlans()).rejects.toThrow('Plan dates are unavailable or invalid')
+    await expect(fetchBlocks('p1')).rejects.toThrow('Block dates are unavailable or invalid')
+  })
+})
 
 describe('resolveWorkoutLink', () => {
   it('encodes the codes and returns the resolved selection', async () => {

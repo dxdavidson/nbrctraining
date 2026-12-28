@@ -5,12 +5,13 @@ export interface Selection {
   blockId: string | null
   workoutId: string | null
   week: string | null
+  period: string | null
 }
 
-const PARAM_NAMES = ['planId', 'blockId', 'workoutId', 'week'] as const
+const PARAM_NAMES = ['planId', 'blockId', 'workoutId', 'week', 'period'] as const
 
 let cachedSearch: string | null = null
-let cachedSelection: Selection = { planId: null, blockId: null, workoutId: null, week: null }
+let cachedSelection: Selection = { planId: null, blockId: null, workoutId: null, week: null, period: null }
 
 function readSelection(): Selection {
   const search = window.location.search
@@ -23,6 +24,7 @@ function readSelection(): Selection {
     blockId: params.get('blockId'),
     workoutId: params.get('workoutId'),
     week: params.get('week'),
+    period: params.get('period'),
   }
   return cachedSelection
 }
@@ -51,6 +53,7 @@ export function useUrlSelection() {
       blockId: params.get('blockId'),
       workoutId: params.get('workoutId'),
       week: params.get('week'),
+      period: params.get('period'),
       ...next,
     }
 

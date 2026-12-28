@@ -19,6 +19,7 @@ describe('PlanDescription', () => {
         title: 'Plan One',
         description: '# Overview\n\nThis is **important**.',
         start_date: null,
+        end_date: null,
         published: true,
       },
     ])
@@ -39,6 +40,7 @@ describe('PlanDescription', () => {
         title: 'Plan One',
         description: 'Safe text\n\n<script>alert("unsafe")</script>',
         start_date: null,
+        end_date: null,
         published: true,
       },
     ])

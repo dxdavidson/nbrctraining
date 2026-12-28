@@ -4,6 +4,7 @@ export interface Plan {
   title: string
   description: string | null
   start_date: string | null
+  end_date: string | null
   published: boolean
 }
 
@@ -14,6 +15,7 @@ export interface Block {
   title: string
   description: string | null
   start_date: string | null
+  end_date: string | null
 }
 
 export interface AdminBlock extends Block {
@@ -120,12 +122,32 @@ async function getJson<T>(path: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export function fetchPlans(): Promise<Plan[]> {
-  return getJson('/api/plans')
+function validDate(value: unknown): value is string | null {
+  if (value === null) return true
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
-export function fetchBlocks(planId: string): Promise<Block[]> {
-  return getJson(`/api/blocks?plan_id=${encodeURIComponent(planId)}`)
+function validDateRange(record: { start_date: string | null; end_date: string | null }): boolean {
+  return validDate(record.start_date) && validDate(record.end_date)
+    && (!record.start_date || !record.end_date || record.start_date <= record.end_date)
+}
+
+export async function fetchPlans(): Promise<Plan[]> {
+  const plans = await getJson<Plan[]>('/api/plans')
+  if (plans.some((plan) => !validDateRange(plan))) {
+    throw new Error('Plan dates are unavailable or invalid. Reload the page or update the API.')
+  }
+  return plans
+}
+
+export async function fetchBlocks(planId: string): Promise<Block[]> {
+  const blocks = await getJson<Block[]>(`/api/blocks?plan_id=${encodeURIComponent(planId)}`)
+  if (blocks.some((block) => !validDateRange(block))) {
+    throw new Error('Block dates are unavailable or invalid. Reload the page or update the API.')
+  }
+  return blocks
 }
 
 export function fetchWorkouts(blockId: string): Promise<Workout[]> {

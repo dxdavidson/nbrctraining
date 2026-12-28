@@ -5,6 +5,7 @@ erDiagram
 		string plan_code
 		string title
 		date start_date
+		date end_date
 		boolean published
 		string description
 	}
@@ -15,6 +16,7 @@ erDiagram
 		string title
 		string description
 		date start_date
+		date end_date
 		boolean published
 	}
 	WORKOUTS {
@@ -77,6 +79,8 @@ erDiagram
 	BLOCKS ||--o{ WORKOUTS : contains
 	WORKOUTS ||--o{ INTERVALS : contains
 ```
+
+Plan and block dates are optional. An absent start or end date leaves that end of the range open; an end date, when present, must not precede the start date.
 
 `CONCEPT2_TOKENS` is standalone (no FK to the plan/block/workout hierarchy) — `device_id` is a random identifier issued in a browser cookie when an athlete links their Concept2 account, since the app has no separate login system.
 

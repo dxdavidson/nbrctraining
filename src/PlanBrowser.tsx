@@ -215,6 +215,18 @@ function canExpandWorkout(workout: Workout): boolean {
   return workout.has_intervals === true || (workout.has_intervals === undefined && workout.wk_type !== 'OTW')
 }
 
+function localDate(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function isCurrent(record: { start_date: string | null; end_date: string | null }, today: string): boolean {
+  return (!record.start_date || record.start_date.slice(0, 10) <= today)
+    && (!record.end_date || record.end_date.slice(0, 10) >= today)
+}
+
 export default function PlanBrowser({ focusedSelection }: { focusedSelection?: WorkoutLinkSelection } = {}) {
   const [urlSelection, setSelection] = useUrlSelection()
   const selection = focusedSelection ? {
@@ -222,8 +234,10 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
     blockId: focusedSelection.block_id,
     workoutId: focusedSelection.workout_id,
     week: 'all',
+    period: null,
   } : urlSelection
   const [estimated2kSeconds] = useEstimated2kSeconds()
+  const [today, setToday] = useState(() => localDate(new Date()))
 
   const [plans, setPlans] = useState<Plan[]>([])
   const [blocks, setBlocks] = useState<Block[]>([])
@@ -238,7 +252,19 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
 
   const [error, setError] = useState<string | null>(null)
 
-  const { planId, blockId, workoutId, week } = selection
+  const { planId, blockId, workoutId, week, period } = selection
+
+  useEffect(() => {
+    const now = new Date()
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    const updateToday = () => setToday(localDate(new Date()))
+    const timer = window.setTimeout(updateToday, midnight.getTime() - now.getTime() + 50)
+    window.addEventListener('focus', updateToday)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', updateToday)
+    }
+  }, [today])
 
   const requireEstimated2kTime = () => {
     if (estimated2kSeconds && estimated2kSeconds > 0) return true
@@ -310,6 +336,12 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
   const selectedPlan = plans.find((p) => p.id === planId) ?? null
   const selectedBlock = blocks.find((b) => b.id === blockId) ?? null
   const selectedWorkout = workouts.find((w) => w.id === workoutId) ?? null
+  const selectedOutsideCurrent = Boolean(
+    (selectedPlan && !isCurrent(selectedPlan, today)) || (selectedBlock && !isCurrent(selectedBlock, today)),
+  )
+  const effectivePeriod = period === 'all' || selectedOutsideCurrent ? 'all' : 'current'
+  const visiblePlans = effectivePeriod === 'all' ? plans : plans.filter((plan) => isCurrent(plan, today))
+  const visibleBlocks = effectivePeriod === 'all' ? blocks : blocks.filter((block) => isCurrent(block, today))
 
   const breadcrumbItems = [
     { label: 'Plans', onClick: () => setSelection({ planId: null, blockId: null, workoutId: null, week: null }) },
@@ -406,7 +438,7 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
     <DataTable
       caption="Blocks"
       columns={blockColumns}
-      rows={blocks.map(toBlockRow)}
+      rows={visibleBlocks.map(toBlockRow)}
       getRowId={(b) => b.id}
       selectedId={blockId}
       onSelectRow={(b) => setSelection({ blockId: b.id, workoutId: null, week: null })}
@@ -417,7 +449,7 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
       )}
       getRowLabel={(b) => b.title}
       loading={loadingBlocks}
-      emptyMessage="No blocks in this plan."
+      emptyMessage={effectivePeriod === 'current' ? 'No current blocks in this plan. Select All to see other blocks.' : 'No blocks in this plan.'}
     />
   )
 
@@ -425,7 +457,7 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
     <DataTable
       caption="Plans"
       columns={planColumns}
-      rows={plans.map(toPlanRow)}
+      rows={visiblePlans.map(toPlanRow)}
       getRowId={(p) => p.id}
       selectedId={planId}
       onSelectRow={(p) => setSelection({ planId: p.id, blockId: null, workoutId: null, week: null })}
@@ -436,7 +468,7 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
       )}
       getRowLabel={(p) => p.title}
       loading={loadingPlans}
-      emptyMessage="No plans found."
+      emptyMessage={effectivePeriod === 'current' ? 'No current plans. Select All to see other plans.' : 'No plans found.'}
     />
   )
 
@@ -505,6 +537,28 @@ export default function PlanBrowser({ focusedSelection }: { focusedSelection?: W
           })}
         </ol>
       </nav>
+
+      <div className="plan-browser-week-picker">
+        <label>
+          Show
+          <select
+            value={effectivePeriod}
+            onChange={(event) => {
+              const nextPeriod = event.target.value
+              if (nextPeriod === 'current' && selectedPlan && !isCurrent(selectedPlan, today)) {
+                setSelection({ period: nextPeriod, planId: null, blockId: null, workoutId: null, week: null })
+              } else if (nextPeriod === 'current' && selectedBlock && !isCurrent(selectedBlock, today)) {
+                setSelection({ period: nextPeriod, blockId: null, workoutId: null, week: null })
+              } else {
+                setSelection({ period: nextPeriod })
+              }
+            }}
+          >
+            <option value="current">Current</option>
+            <option value="all">All</option>
+          </select>
+        </label>
+      </div>
 
       {plansTable}
 

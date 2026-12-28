@@ -18,6 +18,7 @@ function RecordForm({ editor, plans, planId, busy, onCancel, onSave }: {
   const [title, setTitle] = useState(record?.title ?? '')
   const [description, setDescription] = useState(record?.description ?? '')
   const [startDate, setStartDate] = useState(record?.start_date ?? '')
+  const [endDate, setEndDate] = useState(record?.end_date ?? '')
   const [published, setPublished] = useState(record?.published ?? false)
   const [parentId, setParentId] = useState(editor.kind === 'block' ? editor.record?.plan_id ?? planId : '')
   const kind = editor.kind
@@ -25,7 +26,7 @@ function RecordForm({ editor, plans, planId, busy, onCancel, onSave }: {
   return (
     <form onSubmit={(event) => {
       event.preventDefault()
-      const common = { title, description: description || null, start_date: startDate || null, published }
+      const common = { title, description: description || null, start_date: startDate || null, end_date: endDate || null, published }
       onSave(kind === 'plan' ? { ...common, plan_code: code } : { ...common, plan_id: parentId, block_code: code })
     }}>
       <h2>{record ? 'Edit' : 'New'} {kind}</h2>
@@ -42,6 +43,7 @@ function RecordForm({ editor, plans, planId, busy, onCancel, onSave }: {
       <label>Title<input value={title} onChange={(event) => setTitle(event.target.value)} required /></label>
       <label>Description<textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={5} /></label>
       <label>Start date<input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
+      <label>End date<input type="date" value={endDate} min={startDate || undefined} onChange={(event) => setEndDate(event.target.value)} /></label>
       <label className="admin-import-checkbox">
         <input type="checkbox" checked={published} onChange={(event) => setPublished(event.target.checked)} /> Published
       </label>
